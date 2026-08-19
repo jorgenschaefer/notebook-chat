@@ -1,0 +1,206 @@
+# NotebookLM MVP
+
+A grounded notebook chat: create a notebook, add PDF and pasted-text sources, ask questions, and
+get answers grounded in those sources, each carrying citations that point back at the source and
+— for PDFs — the page. Answers arrive complete rather than streamed; the reasoning is under
+"Known limitations".
+
+See `docs/notebooklm-mvp.md` for the specification and `ARCHITECTURE.md` for the deployment
+topology, trust boundaries, and threat model.
+
+## Scope
+
+The whole product is one loop:
+
+- Sign in as a seeded account. There is no sign-up.
+- Create a notebook, which owns its sources and its single conversation.
+- Add sources: PDF upload up to 20 MB, or pasted text up to 200,000 characters, 20 per notebook.
+- Ask questions and get answers grounded only in that notebook's sources, with citations.
+- Delete a source, or a whole notebook, including the copy Gemini holds indexed.
+
+Deliberately outside it. None of these is unfinished work; each is a decision recorded in the
+specification:
+
+- Audio overviews, mind maps, study guides, briefing documents, FAQ generation, notes — every
+  NotebookLM "studio" output.
+- Sharing, collaboration, and teams. A notebook belongs to exactly one account.
+- URL sources and web fetching. _Server-side URL fetching is an SSRF surface deliberately not
+  opened._
+- Any source format beyond PDF and pasted text.
+- An embedded PDF viewer, and any route that serves a stored PDF back to the browser.
+- Multiple chat threads per notebook, and renaming or editing anything after it is created.
+
+## Configuration
+
+Setup steps and the test command are documented once the implementation lands. The environment
+variables are fixed by the specification, and every one of them is server-side — no value is
+prefixed `NEXT_PUBLIC_`, and none reaches the browser.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Neon Postgres. Use the pooled connection string — see the limitation below |
+| `GEMINI_API_KEY` | Google AI Studio, for generation and File Search |
+| `BLOB_READ_WRITE_TOKEN` | Vercel Blob, private store, read-write |
+| `SESSION_SECRET` | Secret behind the session cookie |
+| `SEED_USER_A_EMAIL`, `SEED_USER_A_PASSWORD` | First seeded account. The seed refuses a password under 12 characters |
+| `SEED_USER_B_EMAIL`, `SEED_USER_B_PASSWORD` | Second seeded account, which is what makes tenant isolation demonstrable |
+
+## Signing in
+
+**There is no sign-up.** The application has no route that creates an account, and the deployed
+URL is public, so seeding is what keeps it from being an open door in front of a paid model API.
+
+Two accounts are created by `prisma/seed.ts` from environment variables — `SEED_USER_A_EMAIL`,
+`SEED_USER_A_PASSWORD` and the matching `B` pair. No credential is committed to this repository;
+the values live in Vercel environment variables, and the ones for the deployed instance are
+handed over separately. Re-running the seed is idempotent: it upserts by email and
+resets the passwords to the current environment values, which is also how a forgotten password
+is recovered, since there is no reset flow.
+
+There are two accounts rather than one because tenant isolation is the security property most
+worth showing. Sign in as the first, create a notebook, then sign in as the second: the first
+account's notebooks are not listed, and their ids return `404` rather than `403` on every route.
+
+## Architecture decisions
+
+### Authentication is hand-rolled, not Auth.js
+
+Sign-in is email and password, implemented directly against Postgres rather than through Auth.js
+or any other auth library. There is no sign-up — accounts are seeded, as described above.
+
+Auth.js was the earlier choice and was dropped. Its credentials provider does not support the
+database session strategy — credentials always issue a JWT, regardless of the configured
+strategy. Getting revocable, database-backed sessions out of it requires overriding `jwt.encode`
+so it returns a session token that references your own sessions table: a documented but fragile
+workaround, and a recurring source of null-session bugs.
+
+That leaves two honest options. Accept JWT sessions, and sign-out becomes cosmetic — clearing
+the cookie does not invalidate the token, so a stolen one stays valid until it expires. Or write
+the sessions yourself. For an application whose only identity provider is a password, the second
+is roughly fifty lines and strictly better:
+
+- password hashed with argon2id (`@node-rs/argon2`), per-password salt, never stored reversibly
+- an opaque 256-bit session token, stored in the database only as a SHA-256 hash, so a database
+  read discloses no usable session
+- cookie is `HttpOnly`, `Secure`, `SameSite=Lax`
+- sign-out deletes the session row, so the token is dead everywhere immediately
+- CSRF covered by `SameSite=Lax` plus an `Origin` check on every mutating request
+
+**This is an MVP trade, not a recommendation against Auth.js.** The library earns its place as
+soon as the questions get harder than "is this password correct": social and enterprise logins,
+email verification and password reset, invitations, gating who is allowed to sign up at all,
+account linking, and MFA. Every one of those is work this implementation does not do: there are
+two seeded accounts, no self-service anything, and no password reset. The moment users need to
+arrive on their own, that list stops being hypothetical and the library earns its place.
+Switching is a contained change — the session lookup lives behind a single module, and the
+`User` and `Session` tables already match the shape an adapter expects.
+
+### Ingestion runs off the request path, on a queue
+
+Adding a source — PDF or pasted text — writes the row, publishes a message keyed by its id, and
+returns `202`. A push consumer then creates the notebook's File Search store if it is absent,
+uploads the content, and polls until it is indexed. The notebook view polls the source list
+while anything is still in flight.
+
+Both source kinds take the same path. A synchronous route for pasted text would be a second code
+path to keep correct — a second status machine, a second idempotency argument — in exchange for a
+few seconds on the one case that was already fast. The consumer branches only on where the bytes
+come from: the private Blob object, or the `textBody` already on the row.
+
+The queue's delivery is at-least-once, so the consumer is idempotent per source id: a redelivered
+message produces no second document in the store and no duplicate row.
+
+### The PDF is stored in Blob because Gemini will not give it back
+
+Uploaded PDFs are kept in Vercel Blob. This is not a redundant second copy — it is the only
+copy the application can read. Gemini's File Search API is write-only as far as content goes:
+`fileSearchStores.documents` exposes `get`, `list`, and `delete`, and a Document carries only
+`name`, `displayName`, `customMetadata`, `state`, `sizeBytes`, `mimeType`, and timestamps. There
+is no download method, no media endpoint, and no way to read back the extracted text. The
+underlying Files API is explicit about the same thing: files can be inspected but not downloaded,
+and they expire after 48 hours.
+
+So the Blob object is what the queue consumer reads — on the first delivery and on every
+automatic redelivery — and it is the only thing that could re-index a notebook if a store were
+lost or the embedding model changed. Pasted text is retained in the database for the same reason.
+
+The store is **private**. An unguessable public URL is obscurity, not authorisation, and a public
+object would sit outside the tenancy boundary the rest of the system enforces. Nothing in the
+product serves a PDF back to the browser — there is no embedded viewer, and citations carry the
+passage and page number the model grounded on — so no signed read URLs are needed either. The
+only reader of a stored PDF is the server.
+
+## Known limitations
+
+These are deliberate MVP boundaries or accepted risks, not oversights. Each is a thing a
+production deployment would have to answer; none of them is answered here.
+
+**The user base is two fixed accounts.** Nobody can sign up, nobody can be invited, and the two
+seeded users share whatever they create with anyone else holding the same credentials. This is
+what makes several of the limitations below tolerable rather than urgent, and it is the single
+biggest gap between this and a real product: onboarding, invitations, and gated sign-up are the
+work the auth decision above says would pull an auth library back in.
+
+**No password reset, no email verification, no account deletion.** No transactional email
+provider is in scope. A forgotten password is recovered by re-running the seed with new
+environment values, not by the user. Notebooks can be deleted; the account behind them cannot,
+which for an EU deployment with real users would not be optional.
+
+**A failed source cannot be retried by hand.** The queue's automatic redelivery is the only
+recovery path. While it is retrying, the source shows as still in progress rather than as failed;
+once the delivery attempts are exhausted it is terminally `FAILED`, and the way forward is to
+delete it and add it again. A Retry button would be a second ingestion trigger to keep idempotent
+for no behaviour the queue does not already provide.
+
+**Storage quota is project-wide and nothing reclaims it.** Gemini File Search storage is capped
+per project, not per user (1 GB free, 10 GB on Tier 1), and the per-notebook limits were chosen
+independently of that ceiling: twenty 20 MB PDFs in a single notebook is 400 MB of a 1 GB
+allowance. There is no retention policy, no per-account storage cap, and no global spend ceiling
+on the Gemini API. With two known accounts this is a cost and capacity question rather than an
+abuse one; with open sign-up it would be the first thing to fix.
+
+**One File Search store per notebook may not scale.** The design gives every notebook its own
+store, which is what makes tenant isolation structural. Several secondary sources report a hard
+limit of 10 File Search stores per project; Google's own documentation does not mention one. If
+the limit is real, the ceiling is ten notebooks across all users, and the alternative — a shared
+store partitioned by `customMetadata` and queried with `metadataFilter` — has its own open bug
+report where filtered queries return no grounding at all. This needs verifying against the live
+API before it is relied on. Nothing caps how many notebooks an account may create, so nothing
+stops that ceiling being reached.
+
+**Answers are not streamed.** Chat buffers the complete response and shows a spinner. This makes
+the write atomic and removes the partial-persistence problem a torn stream creates, at the cost
+of perceived latency, and it caps answer length at whatever fits inside the chat route's
+`maxDuration`.
+
+**Conversation context is unbounded.** Every previous turn in a notebook is sent with each new
+question. There is no window, no summarisation, and no token budget, so a long conversation gets
+slower and more expensive until it eventually fails.
+
+**Rate limits are counter rows in Postgres.** Chat messages per hour, uploads per day, sources
+per notebook, and failed sign-ins per account are each capped, and exceeding one returns `429`
+with a `Retry-After` before any downstream work happens. Counter rows avoid standing up Redis for
+a handful of counters at this volume; under real concurrency they are contended writes on the hot
+path and the wrong shape.
+
+**Connection pooling is on the deployer.** Serverless functions against Postgres exhaust
+connections under load; this needs Neon's pooled connection string or the Prisma driver adapter.
+It is a configuration detail with no visible failure until it fails all at once.
+
+**No observability.** No structured logging, no request correlation ids, no error tracking, no
+metrics. Ingestion failures are visible to the user who caused them and to nobody else.
+
+**No security headers.** No Content-Security-Policy or related response headers are configured.
+
+**Rejected uploads can orphan a Blob object.** Bytes reach Blob before the server validates the
+content type and magic number, so a client that lies about what it is uploading leaves an object
+with no source row pointing at it and nothing sweeping it up.
+
+**Prompt injection is mitigated, not solved.** Retrieved source content is delimited and the model
+is instructed to treat it as untrusted data. A document that carries instructions can still
+influence an answer. Citations are the mitigation that does hold: they come only from grounding
+metadata, so a claim can always be checked against what was actually retrieved.
+
+**Two properties are not covered by CI.** Direct-to-Blob upload of a large PDF and end-to-end
+answer latency are verified by hand against the deployed application. There is no browser-level
+test suite, so the reviewer's path through the product is the one thing no test protects.
