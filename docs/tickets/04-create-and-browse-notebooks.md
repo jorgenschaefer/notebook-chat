@@ -1,6 +1,6 @@
 ---
 id: 04
-status: todo
+status: done
 depends_on: [03]
 spec: ../notebooklm-mvp.md
 spec_hash: 6ff7fff9bec6
@@ -38,3 +38,22 @@ spec_hash: 6ff7fff9bec6
 
 ## Verification
 - C-1's `404`-never-`403` distinction is the point of the test, so assert the status code specifically. A test that only asserts "not 200" passes on a `403` and misses the disclosure.
+
+## Record
+**Commit:** 776288f
+**Decisions:**
+- Creation is a route handler the browser posts to rather than a Server Action. Rejected the Server Action, which the conventions otherwise prefer in Next.js, because C-1 and C-3 are both verified by tests that enumerate `app/api/**/route.ts`, and a Server Action sits outside that enumeration - `app/api/notebooks/route.ts:6`.
+- No server business-logic module between the route and the store: the domain rule lives in `readNotebookTitle` and what remains is one owner-scoped write, so a wrapper would relay its argument and re-wrap its outcome. Rejected as a seam that spares the caller nothing - `app/api/notebooks/route.ts:22`.
+- The spec's Design calls for an account menu; with sign-out its only item it is rendered as a labelled account area holding that control. Rejected a dropdown, which would put an extra click in front of a single action - `app/notebooks/appShell.tsx:31`.
+- The domain `Notebook` carries no `ownerId`: every read is already filtered by owner, so returning it hands the caller back what the caller supplied, and a field nobody outside needs is one that can be rendered by accident - `lib/notebooks/notebookStore.ts:19`.
+- The spec says a title is "at most 120 characters" without saying what counts. Chose code points and a trim before measuring, so a title of emoji is not refused at sixty and trailing blanks do not consume the limit - `lib/notebooks/notebookTitle.ts:41`.
+- The spec sets no rule on what a title may contain. Chose to refuse control characters, line separators and bidirectional overrides rather than strip them, so that what is stored is what was submitted and the reader is told rather than quietly corrected - `lib/notebooks/notebookTitle.ts:12`.
+- The create form appears once: inside the empty-state card when the list is empty, in the header otherwise. Rejected a form in both places, which would be two create surfaces on the same page - `app/notebooks/page.tsx:15`.
+- Newest-first is a plain `orderBy` and, as the ticket directs, is not pinned by a test - `lib/notebooks/notebookStore.ts:38`.
+
+**Unresolved:**
+- Review flagged that a `401` from a session that expired while the create form was open renders as an inline field error with no way forward. Left as-is: no criterion covers mid-form expiry, reloading the page redirects to sign-in, and a 401-specific outcome is a shape tickets 05 and 08 would inherit from a decision better made once there are several authenticated forms.
+- Review flagged that the two-pane test asserts Tailwind class strings (`md:grid-cols-3`, `md:col-span-1`, `md:col-span-2`), which a restyle that preserves the layout would break. Left as-is: a media query has no effect in a test renderer, and the ticket makes the frame's shape something 05 and 08 build into. The document-order assertion beside it is the durable half.
+- Review flagged that the store's entry points take positional strings, so a transposed `(ownerId, notebookId)` type-checks. Left as-is: every entry point is owner-first, and a transposition would find nothing for anybody, which the cross-tenant test's positive control catches.
+- Review flagged that `ROUTES_THAT_OWN_NOTHING` is today identical to ticket 03's `ROUTES_THAT_ANSWER_WITHOUT_A_SESSION`. Kept separate as the ticket directs: one names routes with no session to scope by, the other routes with no owner to scope to, and they coincide only for as long as the smoke route lives.
+- Review flagged that the 120-character rule has no database constraint behind it. Left as-is: the spec states the number as an application rule, and a column width would be a second place for it to be changed.
