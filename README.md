@@ -6,8 +6,8 @@ get answers grounded in those sources, each carrying citations that point back a
 "Known limitations".
 
 See `docs/notebooklm-mvp.md` for the
-specification derived from it, and `ARCHITECTURE.md` for the deployment topology, trust
-boundaries, and threat model.
+specification derived from it, `CLOUD_SETUP.md` for provisioning the cloud accounts this runs
+on, and `ARCHITECTURE.md` for the deployment topology, trust boundaries, and threat model.
 
 ## Scope
 
@@ -33,9 +33,9 @@ specification:
 
 ## Configuration
 
-Setup steps and the test command are documented once the implementation lands. The environment
-variables are fixed by the specification, and every one of them is server-side — no value is
-prefixed `NEXT_PUBLIC_`, and none reaches the browser.
+`CLOUD_SETUP.md` walks through creating the accounts and entering these values, in the order the
+dependencies require. The test command is documented once the implementation lands. Every variable
+below is server-side — no value is prefixed `NEXT_PUBLIC_`, and none reaches the browser.
 
 | Variable | Purpose |
 | --- | --- |

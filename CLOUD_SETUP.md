@@ -1,0 +1,255 @@
+# Cloud setup
+
+Everything this project needs from a cloud provider, in the order it has to be done, with the
+value each step produces and where that value is entered. Nothing here is optional: the
+specification's first ticket deploys a near-empty application, so all of it is needed before
+there is any feature code to run.
+
+Read `docs/notebooklm-mvp.md` for why the architecture wants these services. This document is
+only concerned with getting the accounts, the keys, and the wiring in place.
+
+## What you are setting up
+
+| Provider | Gives you | Free tier enough? |
+| --- | --- | --- |
+| GitHub | The repository, and CI running the test suite | Yes |
+| Neon | Postgres, plus a throwaway branch database per CI run | Yes |
+| Google AI Studio | The Gemini API key: generation and File Search | Works, but see the Tier 1 note |
+| Vercel | Hosting, Blob storage, Queues | Hobby works for everything here |
+
+There is no email provider, no Redis, and no separate queue service — password reset is out of
+scope, rate limits are Postgres counter rows, and Queues is part of Vercel.
+
+
+## Order, and why it matters
+
+1. **GitHub first** — Vercel deploys from the repository, so it has to exist before the project.
+2. **Neon and Google AI Studio next** — they produce values the Vercel project needs at creation.
+3. **Vercel after those** — the project, then Blob, then the Queues trigger.
+4. **GitHub Actions last** — it needs a Neon API key, and it is easiest to add the Vercel
+   deployment protection once there is a deployment.
+
+The one thing you cannot reorder: **the Blob store's access mode is fixed at creation and cannot
+be changed afterwards.** Create it private. A public store would put every uploaded PDF outside
+the tenancy boundary C-1 claims, and the only fix is a new store.
+
+---
+
+## 1. GitHub
+
+1. Create the repository and push this code to `main`.
+2. Nothing else yet. Actions secrets come in step 5, once Neon can issue an API key.
+
+Keep the repository private until you are ready to submit. The seeded account passwords are
+never committed (see step 6), but the deployed URL is public from the first deploy.
+
+## 2. Neon — Postgres
+
+1. Sign up at [neon.tech](https://neon.tech) and create a project. Pick the region closest to
+   the Vercel region you will deploy to; a cross-continent hop shows up on every query.
+2. From the project dashboard, copy the **pooled** connection string. It is the one whose host
+   contains `-pooler`. This becomes `DATABASE_URL`.
+
+   Use the pooled string, not the direct one. Serverless functions open a connection per
+   invocation and exhaust a direct Postgres connection limit under load — with no visible
+   failure until it fails all at once. This is the single most common way a Vercel-plus-Postgres
+   deployment falls over.
+3. Create an API key: **Account settings → API keys → Create new API key**. Save it; it is shown
+   once. This is `NEON_API_KEY`, used only by CI to create and drop a branch database per test
+   run. The application never sees it.
+4. Note the project id from the project's settings — CI needs it as `NEON_PROJECT_ID`.
+
+Steps 3 and 4 can be done for you by the [Neon GitHub
+integration](https://neon.com/docs/guides/neon-github-integration), which creates the API key and
+writes it into the repository's Actions secrets. Either way is fine.
+
+## 3. Google AI Studio — the Gemini API key
+
+1. Go to [aistudio.google.com](https://aistudio.google.com) and sign in with a Google account.
+2. **Get API key → Create API key**, attached to a Google Cloud project. This is `GEMINI_API_KEY`.
+3. **Link a billing account to that project to move it to Tier 1.** Two reasons, and the second
+   matters more than the first:
+   - File Search storage rises from 1 GB to 10 GB. Twenty 20 MB PDFs in one notebook is 400 MB,
+     so the free 1 GB is roughly two full notebooks across all users.
+   - On the free tier, Google may use API data to improve its products. On a paid tier it does
+     not. You are uploading documents on a reviewer's behalf.
+4. Decide the chat model and set it as `GEMINI_CHAT_MODEL` — `gemini-3.6-flash` at the time of
+   writing. It is configurable rather than hard-coded because model ids go stale: `gemini-2.5-flash`
+   already returns `404` for new API projects.
+
+There is nothing to create on the File Search side. Stores are created by the application, one
+per notebook, and the API key is the only credential involved.
+
+## 4. Vercel — hosting, Blob, Queues
+
+### 4a. The project
+
+1. Sign up at [vercel.com](https://vercel.com) and **Add New → Project**, importing the GitHub
+   repository. Vercel then deploys `main` on every push.
+2. Add the environment variables under **Settings → Environment Variables**, for Production,
+   Preview and Development:
+
+   - `DATABASE_URL` — the pooled string from step 2
+   - `GEMINI_API_KEY` — from step 3
+   - `GEMINI_CHAT_MODEL` — e.g. `gemini-3.6-flash`
+   - `SEED_USER_A_EMAIL`, `SEED_USER_A_PASSWORD`
+   - `SEED_USER_B_EMAIL`, `SEED_USER_B_PASSWORD`
+
+   The seed passwords must be at least 12 characters; the seed script refuses anything shorter
+   and creates nothing. Generate them rather than inventing them: `openssl rand -base64 18`.
+
+   **Never prefix any of these with `NEXT_PUBLIC_`.** That prefix inlines the value into the
+   client bundle, and a test in the suite greps the built bundle to make sure none of them is
+   there (C-4).
+
+   There is deliberately no `SESSION_SECRET`. The session token is 256 bits of random stored as a
+   SHA-256 hash, so nothing is signed and there is no key to manage.
+
+### 4b. Blob storage
+
+1. **Storage → Create Database → Blob.**
+2. **Choose private access.** This is irreversible — see the warning above. Private means read
+   access requires authentication and blobs are delivered through your own Functions via `get()`,
+   which is exactly the model the design needs: the queue consumer is the only reader, and no
+   PDF is ever served back to the browser.
+3. Pick the same region as the Vercel project.
+4. Open the store's **Projects** tab → **Connect to Project**, and connect it to all three
+   environments. This adds `BLOB_STORE_ID`, `VERCEL_OIDC_TOKEN` and `BLOB_WEBHOOK_PUBLIC_KEY`
+   automatically. Do not set those by hand.
+5. Copy `BLOB_READ_WRITE_TOKEN` from the store into the project's environment variables if it is
+   not already there.
+
+   Connected projects authenticate through OIDC by default, so most Blob calls need no token at
+   all. The long-lived read-write token is still required for one thing this application does:
+   minting the scoped client-upload token in `handleUpload`, which is how a 20 MB PDF gets from
+   the browser to Blob without passing through a function (C-8, and the 4.5 MB request body cap
+   that makes a proxied upload impossible).
+
+### 4c. Queues
+
+There is nothing to provision and no key to copy. Queues authenticates through OIDC, topics are
+created implicitly on first publish, and the consumer is declared in `vercel.json`:
+
+```json
+{
+  "functions": {
+    "app/api/queues/ingest-source/route.ts": {
+      "experimentalTriggers": [
+        { "type": "queue/v2beta", "topic": "ingest-source", "retryAfterSeconds": 60 }
+      ]
+    }
+  }
+}
+```
+
+Three consequences worth knowing before you rely on it:
+
+- **The consumer has no public URL.** Only Vercel's queue infrastructure can invoke it, so it
+  needs no authentication of its own and never appears in the public route table.
+- **There is no dead-letter queue and no built-in attempt limit.** Vercel retries until the
+  message expires (retention defaults to 24 hours). The five-attempt cap the specification
+  describes is implemented in the SDK's `retry` callback, by acknowledging the message once
+  `metadata.deliveryCount` passes the limit — that is also where the source is marked `FAILED`.
+- **Push topics are partitioned by deployment id**, so a message published by one deployment is
+  delivered back to that same deployment. Redeploying mid-ingestion drains the old one rather
+  than handing work to code that may expect a different message shape.
+
+Confirm a publish-and-receive round-trip on the deployed application before building anything on
+top of it. US-0.2 makes this an acceptance criterion precisely because everything about sources
+depends on it and there is no synchronous fallback.
+
+## 5. GitHub Actions
+
+Add two repository secrets under **Settings → Secrets and variables → Actions** (the Neon GitHub
+integration in step 2 may have added the first already):
+
+- `NEON_API_KEY`
+- `NEON_PROJECT_ID`
+
+CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
+to create a database branch per run, exports its connection string as `DATABASE_URL` for the
+test job, and deletes the branch afterwards. Tests therefore run against a clean, correctly
+migrated database every time, without a shared test database to pollute or a Docker service to
+start.
+
+Gemini and Blob are stubbed at their client boundary in tests, so CI needs neither key.
+
+## 6. Seed the accounts
+
+Once the first deploy is live:
+
+```bash
+vercel env pull .env.local     # brings the production values down locally
+npx prisma db seed             # runs prisma/seed.ts against DATABASE_URL
+```
+
+This creates exactly two accounts from the `SEED_USER_*` variables. It is a deliberate manual
+step, not a build command — re-running it is how a forgotten password is reset, and it deletes
+the existing sessions of any account whose password changed.
+
+There is no sign-up route, by design. The deployed URL is public, and a registration form there
+would be an open door in front of a paid model API.
+
+**The credentials are not committed to this repository.** They are supplied separately,
+alongside the repository link and the deployed URL.
+
+## Local development
+
+```bash
+vercel link          # associates the directory with the Vercel project
+vercel env pull      # writes .env.local with every variable, including OIDC tokens
+```
+
+`.env` and `.env.local` are both gitignored. `vercel env pull` is what makes the Blob and Queues
+SDKs work locally — without the OIDC tokens they cannot authenticate off-platform.
+
+Run the app with `vercel dev` if you want queue delivery to work locally; `next dev` is fine for
+everything else.
+
+## Complete variable reference
+
+| Variable | Set by | Where |
+| --- | --- | --- |
+| `DATABASE_URL` | You, from Neon (pooled) | Vercel env |
+| `GEMINI_API_KEY` | You, from AI Studio | Vercel env |
+| `GEMINI_CHAT_MODEL` | You | Vercel env |
+| `BLOB_READ_WRITE_TOKEN` | Created with the Blob store | Vercel env |
+| `BLOB_STORE_ID` | Vercel, on connecting the store | Automatic |
+| `VERCEL_OIDC_TOKEN` | Vercel, rotated per deployment | Automatic |
+| `BLOB_WEBHOOK_PUBLIC_KEY` | Vercel, on connecting the store | Automatic |
+| `SEED_USER_A_EMAIL` / `_PASSWORD` | You (12+ chars) | Vercel env |
+| `SEED_USER_B_EMAIL` / `_PASSWORD` | You (12+ chars) | Vercel env |
+| `NEON_API_KEY` | You, from Neon | GitHub Actions secret |
+| `NEON_PROJECT_ID` | You, from Neon | GitHub Actions secret |
+| Queues credentials | — | None. OIDC, automatic |
+
+## Before you call it set up
+
+- [ ] A push to `main` deploys, and a failing test blocks the deploy
+- [ ] The deployed URL loads
+- [ ] Both seeded accounts can sign in
+- [ ] A message published on the deployed app reaches the consumer (see 4c)
+- [ ] The Blob store reads **private** in the dashboard
+- [ ] Fetching a stored blob's URL unauthenticated is refused (C-14)
+- [ ] The Gemini project shows a linked billing account, i.e. Tier 1
+- [ ] `git grep NEXT_PUBLIC_` finds nothing holding a secret
+
+## Things that cannot be undone
+
+- **The Blob store's access mode.** Private or public is decided at creation. Get this wrong and
+  you create a new store and move the objects.
+- **The Blob store's region**, and a Neon project's region. Both are fixed at creation.
+- **A Neon API key** is displayed once. Losing it means issuing a new one.
+- **A Gemini API key** is displayed once, with the same consequence.
+
+## Rough costs
+
+Everything here fits in free tiers except the Gemini billing link, which is what moves the
+project to Tier 1. That link does not itself cost anything — you pay for tokens and File Search
+storage as used, and for a two-account demo that is cents rather than euros. Vercel Hobby covers
+the hosting, Blob storage and Queues operations at this volume; Neon's free tier covers the
+database and its CI branches.
+
+The absent ceiling worth knowing about: there is no global spend cap on the Gemini API in this
+design. With two seeded accounts and per-account rate limits that is a capacity question rather
+than an abuse one, but it would be the first thing to fix before opening sign-up.
