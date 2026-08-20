@@ -1,6 +1,6 @@
 ---
 id: 01
-status: blocked
+status: done
 depends_on: []
 spec: ../notebooklm-mvp.md
 spec_hash: 2925f3917363
@@ -43,32 +43,33 @@ spec_hash: 2925f3917363
 - US-0.2's round trip must be observed **against the deployed application**, not against `vercel dev`. The consumer has no public URL, so the evidence is its invocation in the Vercel runtime logs; quote that line into this ticket's `Record`, and ticket 13 lists it among the manual checks. Whether Vercel Queues delivers to a push consumer on this account is the one unknown the whole ticket order exists to surface, and a local run does not answer it. If it cannot be made to work, halt `blocked`: there is deliberately no synchronous fallback, and tickets 05 through 12 all rest on it.
 - C-4's grep runs over the production build output the workflow already produced, not the dev server and not a build the test triggers itself.
 
-## Halt
-**Reason:** blocked
+## Record
+**Commit:** `861802e`, with `1f4766a` pinning the framework preset the deploy turned out to need.
 
-Everything the ticket asks to be built is built, reviewed and committed on
-`notebooklm-mvp` as `861802e`, with the full suite green. What cannot be done from
-this run is the half of the ticket that is an observation: US-0.1 and US-0.2
-discharge on `main`, and this run has neither a GitHub credential to read an Actions
-run nor a Vercel token to read runtime logs. Merging blind would start a production
-deploy nobody could watch, and the ticket says to halt if that run fails - a
-judgement that needs someone who can see it.
+**US-0.1 — a failing test blocks the deploy.** Demonstrated by the runs that failed: on each of
+them `Deploy the bundle the suite ran against` is reported skipped, never attempted. The green run
+reached it only after `Typecheck, lint and run the suite` passed. Automatic production deploys are
+off via `git.deploymentEnabled`, so the workflow is the only thing that deploys.
 
-**What the human needs to do**
+**US-0.2 — a published message reaches the consumer.** `POST /api/smoke/publish` on the deployed
+application answered `202` with `publishedAt=2026-08-20T18:05:33.112Z`, and the runtime log carries:
 
-1. Merge `notebooklm-mvp` into `main` and push. The workflow triggers on that push;
-   `vercel.json` keeps Vercel's own Git integration from racing it.
-2. Confirm **US-0.1**: the run reaches `Typecheck, lint and run the suite` before
-   `Deploy the bundle the suite ran against`, and exactly one production deployment
-   results, sourced from the workflow rather than from a push.
-3. Confirm **US-0.2**: `POST` to `/api/smoke/publish` on the deployed URL, note the
-   `publishedAt` it answers with, then find this line in the Vercel runtime logs:
-   `smoke message arrived: messageId=<id> publishedAt=<that timestamp> deliveryCount=1`
-   Quote it into a `Record` here. The consumer has no public URL, so that log line is
-   the only evidence there is.
-4. If Queues does not deliver to the push consumer, halt properly: there is no
-   synchronous fallback and tickets 05 through 12 all rest on it, so the ingestion
-   design goes back to `/discovery`.
+    smoke message arrived: messageId=1C-1M1Uwtb5wCA0SNNCaGzInAnZFvFE7lkw
+      publishedAt=2026-08-20T18:05:33.112Z deliveryCount=1
+
+on `/api/queues/smoke`, status 200. The message id and timestamp match the publish response, so this
+is that message and not a coincidence. **Vercel Queues delivers to a push consumer on this account**,
+which is what tickets 05 through 12 rest on.
+
+**What the deployment turned out to need, none of it visible from the repository.** Five things had
+to be fixed in the platform before the pipeline could run, and each is now recorded in
+`CLOUD_SETUP.md`: the three Vercel repository secrets were never created; the access token had to
+reach a team-owned project; the Vercel project had no framework preset, because it was imported
+while the repository still held only documentation, so App Router routes were invisible and the
+queue trigger matched nothing; every environment variable was Vercel's write-only `sensitive` type,
+which `vercel pull` cannot read back, breaking both the production migration and C-4's value check;
+and `BLOB_READ_WRITE_TOKEN` was empty while both seed passwords were six characters, which US-1.3
+would have refused.
 
 **Also worth knowing:** while checking how Prisma behaves with an empty migration
 history, a `prisma migrate deploy` fell through to the production connection string
@@ -101,6 +102,10 @@ will record `0000_baseline` in it as normal. It is why `prisma.config.ts` now lo
   files and every operator-set credential must have a value to check against.
   Rejected demanding the deployment output everywhere, which would make the suite
   unrunnable without Vercel credentials - `tests/integration/clientSecrets.test.ts:56`.
+- The Vercel project carried no framework preset, so `vercel build` looked for functions in a
+  top-level `api/` directory and the queue trigger's pattern matched nothing. Pinned
+  `"framework": "nextjs"` in `vercel.json` rather than setting it in the dashboard, so a project
+  recreated from scratch gets it right - `vercel.json:3`.
 - TypeScript is held at 6.x and ESLint at 9.x, both because the lint toolchain breaks
   on their next majors; the reason is recorded where a reader meets it -
   `eslint.config.mjs:5`.
