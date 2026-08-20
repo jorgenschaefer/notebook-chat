@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { parseEnv } from 'node:util'
 import { extname, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -28,8 +29,9 @@ const CREDENTIAL_ENVIRONMENT_VARIABLES = [
   'SEED_USER_B_EMAIL',
 ]
 
-/** What the deploy uploads. */
+/** What the deploy uploads, and the environment the build was handed beside it. */
 const DEPLOYMENT_OUTPUT = '.vercel/output/static'
+const DEPLOYMENT_ENVIRONMENT = '.vercel/.env.production.local'
 
 /**
  * The credentials the pipeline holds a copy of, and can therefore check the bundle against by
@@ -40,6 +42,12 @@ const DEPLOYMENT_OUTPUT = '.vercel/output/static'
  * They come from the environment rather than from the file `vercel pull` writes, which is the
  * trap this avoids: that file lists every variable, but a sensitive one arrives as the literal
  * `[SENSITIVE]`. Grepping the bundle for that would pass every time and prove nothing.
+ *
+ * Be clear about how much this proves on its own: in the pipeline the value is the throwaway
+ * database branch, which is created after the bundle is built and therefore cannot be inside it.
+ * It keeps the machinery exercised and would catch this variable being inlined. The guarantee
+ * that no *production* credential reached the artefact is the next test, which does not depend
+ * on grepping for anything.
  */
 const CREDENTIALS_THE_PIPELINE_HOLDS = ['DIRECT_DATABASE_URL']
 
@@ -118,7 +126,22 @@ describe('the production build output', () => {
     expect(filesContaining(files, variable)).toEqual([])
   })
 
-  it.skipIf(!runningInPipeline)('can be checked against deployed values, not only names', () => {
+  it.skipIf(!runningInPipeline)('was handed no credential value it could inline', () => {
+    // The strongest form of this property is not "no credential was found in the output" but
+    // "no credential was ever available to put there". Every production credential is stored
+    // write-only, so the build is handed the literal `[SENSITIVE]` in place of each value --
+    // shorter than anything checkable, hence the same threshold. A real value here means the
+    // write-only storage was undone, which is one dashboard click and no other symptom.
+    const handedToTheBuild = parseEnv(readFileSync(DEPLOYMENT_ENVIRONMENT, 'utf8'))
+
+    expect(
+      CREDENTIALS_THE_OPERATOR_SETS.filter(
+        (variable) => (handedToTheBuild[variable] ?? '').length >= SHORTEST_CHECKABLE_CREDENTIAL,
+      ),
+    ).toEqual([])
+  })
+
+  it.skipIf(!runningInPipeline)('checked the bundle against the values it did hold', () => {
     const checkable = checkableCredentials().map(({ variable }) => variable)
 
     expect(CREDENTIALS_THE_PIPELINE_HOLDS.filter((v) => !checkable.includes(v))).toEqual([])

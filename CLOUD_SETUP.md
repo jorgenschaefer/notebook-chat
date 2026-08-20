@@ -235,14 +235,22 @@ Gemini and Blob are stubbed at their client boundary in tests, so CI needs neith
 Once the first deploy is live:
 
 ```bash
-vercel env pull .env.local                      # brings the production values down locally
-node --env-file=.env.local prisma/seed.ts       # creates the two accounts
+node --env-file=.env.production.seed prisma/seed.ts   # creates the two accounts
 ```
 
+where `.env.production.seed` is a throwaway file you write by hand from `.env`'s **commented
+production** lines plus the four `SEED_USER_*` values, and delete afterwards. It is four lines and
+one command, and it is deliberately not automated.
+
+**`vercel env pull` cannot supply these any more.** Production credentials are stored write-only,
+so the pull writes the literal `[SENSITIVE]` in place of every value — seeding from it would fail
+on a connection string that is not one. `.env` is the only readable copy of these values that
+exists anywhere, which is also why it belongs in a password manager.
+
 Nothing in this project loads a `.env` file on your behalf — not the Prisma CLI, not the test
-run — so every command that reaches a database is handed one explicitly. That is deliberate: the
-file `vercel env pull` writes points at **production**, and a tool that picks it up silently is a
-tool that migrates or seeds the wrong database on a day you meant something else.
+run — so every command that reaches a database is handed one explicitly. That is deliberate: `.env`
+points at the **development** branch, and a tool that picks it up silently is a tool that seeds the
+wrong database on a day you meant something else.
 
 This creates exactly two accounts from the `SEED_USER_*` variables. It is a deliberate manual
 step, not a build command — re-running it is how a forgotten password is reset, and it deletes
