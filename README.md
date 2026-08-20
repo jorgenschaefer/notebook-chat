@@ -41,10 +41,15 @@ prefixed `NEXT_PUBLIC_`, and none reaches the browser.
 | --- | --- |
 | `DATABASE_URL` | Neon Postgres. Use the pooled connection string — see the limitation below |
 | `GEMINI_API_KEY` | Google AI Studio, for generation and File Search |
+| `GEMINI_CHAT_MODEL` | Chat model id, e.g. `gemini-3.6-flash`. Configurable because model ids go stale |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob, private store, read-write |
-| `SESSION_SECRET` | Secret behind the session cookie |
+| Vercel Queues binding | Whatever the push consumer requires to publish and receive |
 | `SEED_USER_A_EMAIL`, `SEED_USER_A_PASSWORD` | First seeded account. The seed refuses a password under 12 characters |
 | `SEED_USER_B_EMAIL`, `SEED_USER_B_PASSWORD` | Second seeded account, which is what makes tenant isolation demonstrable |
+
+There is deliberately no session secret: the session token is 256 bits of random, stored only as a
+SHA-256 hash, so nothing is signed and no key is needed. CI additionally holds a Neon API key, used
+to create and drop a branch database per test run; the application never sees it.
 
 ## Signing in
 
@@ -55,8 +60,10 @@ Two accounts are created by `prisma/seed.ts` from environment variables — `SEE
 `SEED_USER_A_PASSWORD` and the matching `B` pair. No credential is committed to this repository;
 the values live in Vercel environment variables, and the ones for the deployed instance are
 handed over separately. Re-running the seed is idempotent: it upserts by email and
-resets the passwords to the current environment values, which is also how a forgotten password
-is recovered, since there is no reset flow.
+resets the passwords to the current environment values, deleting the existing sessions of any
+account whose password changed. That is also how a forgotten password is recovered, since there is
+no reset flow — and deleting the sessions is what makes it a real reset rather than a cosmetic one.
+The seed is run by hand as a deploy step, not from the build command.
 
 There are two accounts rather than one because tenant isolation is the security property most
 worth showing. Sign in as the first, create a notebook, then sign in as the second: the first
@@ -84,6 +91,7 @@ is roughly fifty lines and strictly better:
 - an opaque 256-bit session token, stored in the database only as a SHA-256 hash, so a database
   read discloses no usable session
 - cookie is `HttpOnly`, `Secure`, `SameSite=Lax`
+- sessions expire 7 days after they are created, and are not extended by use
 - sign-out deletes the session row, so the token is dead everywhere immediately
 - CSRF covered by `SameSite=Lax` plus an `Origin` check on every mutating request
 
@@ -151,7 +159,7 @@ which for an EU deployment with real users would not be optional.
 
 **A failed source cannot be retried by hand.** The queue's automatic redelivery is the only
 recovery path. While it is retrying, the source shows as still in progress rather than as failed;
-once the delivery attempts are exhausted it is terminally `FAILED`, and the way forward is to
+once the fifth delivery attempt fails it is terminally `FAILED`, and the way forward is to
 delete it and add it again. A Retry button would be a second ingestion trigger to keep idempotent
 for no behaviour the queue does not already provide.
 
@@ -186,11 +194,18 @@ of perceived latency, and it caps answer length at whatever fits inside the chat
 
 **Conversation context is unbounded.** Every previous turn in a notebook is sent with each new
 question. There is no window, no summarisation, and no token budget, so a long conversation gets
-slower and more expensive until it eventually fails.
+slower and more expensive until it no longer fits inside the chat route's 60-second limit. Clearing
+the conversation is the way out, and it is the only way out — the same shape as deleting and
+re-adding a failed source rather than offering a retry button. A real product would window or
+summarise the history instead.
 
-**Rate limits are counter rows in Postgres.** Chat messages per hour, uploads per day, sources
-per notebook, and failed sign-ins per account are each capped, and exceeding one returns `429`
-with a `Retry-After` before any downstream work happens. Counter rows avoid standing up Redis for
+**Rate limits are counter rows in Postgres.** Chat messages per hour (60), source additions per day
+(50), and failed sign-ins — per submitted email and per client address — are each capped, and
+exceeding one returns `429` with a `Retry-After` and the time the window resets, before any
+downstream work happens. The failed sign-in counter is keyed by the email as submitted whether or
+not such an account exists, so a `429` cannot be used to discover which addresses are real. The cap
+of twenty sources per notebook is not in this family: it is structural, so it is a `409` rather than
+a `429` — waiting never clears it. Counter rows avoid standing up Redis for
 a handful of counters at this volume; under real concurrency they are contended writes on the hot
 path and the wrong shape.
 
