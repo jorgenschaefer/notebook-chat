@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "main": false
+    }
+  },
+  "functions": {
+    "app/api/queues/smoke/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "smoke",
+          "retryAfterSeconds": 60
+        }
+      ]
+    }
+  }
+}

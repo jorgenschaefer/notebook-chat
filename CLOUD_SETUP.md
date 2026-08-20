@@ -186,9 +186,17 @@ to create a database branch per run, exports its connection string as `DATABASE_
 test job, and deletes the branch afterwards. The order is fixed: **build, then test, then deploy,
 then migrate production.** The build comes first because C-4's test greps the production bundle,
 so the artefact has to exist before the suite runs; the deploy ships that same output only if the
-suite is green, which is the whole reason automatic deploys are off. Tests therefore run against a clean, correctly
-migrated database every time, without a shared test database to pollute or a Docker service to
-start.
+suite is green, which is the whole reason automatic deploys are off.
+
+That branch is a copy-on-write clone of production, so it starts with production's schema and
+rows, and the run's own migrations are applied to it before the suite executes. Tests therefore
+run against this commit's schema, isolated from production, with no shared test database to
+pollute and no Docker service to start — but not against an empty database, so a test must scope
+itself to the rows it created rather than assuming a table starts empty.
+
+Not a schema-only branch, tempting as that looks: those copy table structure without rows, which
+empties `_prisma_migrations` while leaving its tables standing, so `prisma migrate deploy` would
+re-run every `CREATE TABLE` against a schema that already has them and fail.
 
 Gemini and Blob are stubbed at their client boundary in tests, so CI needs neither key.
 
@@ -197,9 +205,14 @@ Gemini and Blob are stubbed at their client boundary in tests, so CI needs neith
 Once the first deploy is live:
 
 ```bash
-vercel env pull .env.local     # brings the production values down locally
-npx prisma db seed             # runs prisma/seed.ts against DATABASE_URL
+vercel env pull .env.local                      # brings the production values down locally
+node --env-file=.env.local prisma/seed.ts       # creates the two accounts
 ```
+
+Nothing in this project loads a `.env` file on your behalf — not the Prisma CLI, not the test
+run — so every command that reaches a database is handed one explicitly. That is deliberate: the
+file `vercel env pull` writes points at **production**, and a tool that picks it up silently is a
+tool that migrates or seeds the wrong database on a day you meant something else.
 
 This creates exactly two accounts from the `SEED_USER_*` variables. It is a deliberate manual
 step, not a build command — re-running it is how a forgotten password is reset, and it deletes
@@ -223,6 +236,28 @@ SDKs work locally — without the OIDC tokens they cannot authenticate off-platf
 
 Run the app with `vercel dev` if you want queue delivery to work locally; `next dev` is fine for
 everything else.
+
+### Running the suite
+
+```bash
+npm run test:unit                               # needs nothing
+```
+
+The full gate, `npm run check`, is typecheck, lint and both test layers, and the integration layer
+needs two things the unit layer does not: a production build on disk for the client-bundle checks,
+and a `DATABASE_URL` of its own.
+
+```bash
+vercel build --prod                             # or `next build`, which covers all but the
+                                                # deployment-output check CI insists on
+npx neonctl branches create --name dev-$USER    # anything but production
+DATABASE_URL='<that branch, pooled>' DIRECT_DATABASE_URL='<that branch, unpooled>' npm run check
+```
+
+Give it a branch of your own, never the production string sitting in `.env.local`. The suite
+migrates nothing, but it asserts that every migration in the repository has been applied to the
+database it was handed — which is true of a branch you migrated and false of production until the
+pipeline's last step has run.
 
 ## Complete variable reference
 

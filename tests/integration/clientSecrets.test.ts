@@ -1,0 +1,127 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { extname, join, relative } from 'node:path'
+import { parseEnv } from 'node:util'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * The credentials an operator enters, every one of which the deployment can hand back, so the
+ * pipeline can check each value and not only its name.
+ */
+const CREDENTIALS_THE_OPERATOR_SETS = [
+  'DATABASE_URL',
+  'DIRECT_DATABASE_URL',
+  'GEMINI_API_KEY',
+  'BLOB_READ_WRITE_TOKEN',
+  'SEED_USER_A_PASSWORD',
+  'SEED_USER_B_PASSWORD',
+]
+
+/**
+ * Every environment variable the browser must never see, including the ones the platform fills in
+ * and the seeded addresses, which are not secret in themselves but have no business being read
+ * from the server's environment by anything the browser runs.
+ */
+const CREDENTIAL_ENVIRONMENT_VARIABLES = [
+  ...CREDENTIALS_THE_OPERATOR_SETS,
+  'VERCEL_OIDC_TOKEN',
+  'SEED_USER_A_EMAIL',
+  'SEED_USER_B_EMAIL',
+]
+
+/** What the deploy uploads, and where the pipeline's own environment lands beside it. */
+const DEPLOYMENT_OUTPUT = '.vercel/output/static'
+const DEPLOYMENT_ENVIRONMENT = '.vercel/.env.production.local'
+
+/**
+ * Everything the production build can put in front of a browser: the deployment output above, the
+ * Next.js build it is assembled from, and the prerendered markup and RSC payloads, which reach the
+ * browser even though they sit among server bundles that may read these variables legitimately.
+ * This reads whatever the build already produced and never builds anything itself, so what it
+ * inspects is what ships.
+ */
+const BROWSER_FACING_OUTPUT = [
+  { root: DEPLOYMENT_OUTPUT },
+  { root: '.next/static' },
+  { root: '.next/server/app', extensions: ['.html', '.rsc'] },
+]
+
+const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css']
+
+/**
+ * Outside the pipeline a plain `next build` produces every root but the deployment output, and
+ * running this file against that build is still worth doing. Inside it, that excuse does not hold:
+ * the deployment output is the artefact that ships and the only place the real values exist.
+ */
+const runningInPipeline = process.env.CI === 'true'
+
+function filesUnder(root: string, extensions?: string[]): string[] {
+  if (!existsSync(root)) return []
+
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => !extensions || extensions.includes(extname(file)))
+}
+
+/** A short value would match everywhere and prove nothing; a real credential is never short. */
+const SHORTEST_CHECKABLE_CREDENTIAL = 12
+
+function deployedCredentials(): { variable: string; value: string }[] {
+  if (!existsSync(DEPLOYMENT_ENVIRONMENT)) return []
+
+  const deployed = parseEnv(readFileSync(DEPLOYMENT_ENVIRONMENT, 'utf8'))
+
+  return CREDENTIAL_ENVIRONMENT_VARIABLES.map((variable) => ({
+    variable,
+    // The build output is read as latin1, so the needle has to be its bytes, not its characters.
+    value: Buffer.from(deployed[variable] ?? '', 'utf8').toString('latin1'),
+  })).filter(({ value }) => value.length >= SHORTEST_CHECKABLE_CREDENTIAL)
+}
+
+/** The repository's own files, which is what `.gitignore` already describes. */
+function repositorySourceFiles(): string[] {
+  return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter((file) => SOURCE_EXTENSIONS.includes(extname(file)))
+}
+
+function filesContaining(files: string[], needle: string): string[] {
+  // latin1 decodes any byte sequence, so nothing is skipped for being unreadable as text.
+  return files.filter((file) => readFileSync(file, 'latin1').includes(needle))
+}
+
+describe('the production build output', () => {
+  const scanned = BROWSER_FACING_OUTPUT.map(({ root, extensions }) => ({
+    root,
+    files: filesUnder(root, extensions),
+  }))
+  const files = scanned.flatMap(({ files }) => files)
+
+  it('was found, because a run that inspects nothing proves nothing', () => {
+    expect(files.length).toBeGreaterThan(0)
+  })
+
+  it.skipIf(!runningInPipeline)('was read in full, every root included', () => {
+    expect(scanned.filter(({ files }) => files.length === 0).map(({ root }) => root)).toEqual([])
+  })
+
+  it.each(CREDENTIAL_ENVIRONMENT_VARIABLES)('does not name %s', (variable) => {
+    expect(filesContaining(files, variable)).toEqual([])
+  })
+
+  it.skipIf(!runningInPipeline)('can be checked against deployed values, not only names', () => {
+    const checkable = deployedCredentials().map(({ variable }) => variable)
+
+    expect(CREDENTIALS_THE_OPERATOR_SETS.filter((v) => !checkable.includes(v))).toEqual([])
+  })
+
+  // The failure names the variable and the files, never the value.
+  describe.each(deployedCredentials())('the deployed value of $variable', ({ value }) => {
+    it('does not appear anywhere the browser can read it', () => {
+      expect(filesContaining(files, value)).toEqual([])
+    })
+  })
+})

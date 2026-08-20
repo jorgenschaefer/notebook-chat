@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { SMOKE_TOPIC } from '@/lib/smoke/smokeQueue'
+
+interface DeploymentConfig {
+  git?: { deploymentEnabled?: Record<string, boolean> }
+  functions?: Record<string, { experimentalTriggers?: { type: string; topic: string }[] }>
+}
+
+const deploymentConfig: DeploymentConfig = JSON.parse(readFileSync('vercel.json', 'utf8'))
+
+const queueTriggers = Object.entries(deploymentConfig.functions ?? {}).flatMap(
+  ([handler, { experimentalTriggers = [] }]) =>
+    experimentalTriggers.map((trigger) => ({ handler, ...trigger })),
+)
+
+describe('the deployment configuration', () => {
+  it('leaves no automatic production deploy, which would ship a commit before its tests ran', () => {
+    expect(deploymentConfig.git?.deploymentEnabled?.main).toBe(false)
+  })
+
+  it('triggers every queue consumer on a route handler that answers POST', async () => {
+    expect(queueTriggers.length).toBeGreaterThan(0)
+
+    for (const { handler } of queueTriggers) {
+      expect(handler).toMatch(/^app\/(.+\/)?route\.ts$/)
+
+      const consumer = await import(join(process.cwd(), handler))
+
+      expect(consumer.POST).toBeTypeOf('function')
+    }
+  })
+
+  it('subscribes a consumer to the smoke topic, without which a published message reaches nobody', () => {
+    const consumer = queueTriggers.find((trigger) => trigger.topic === SMOKE_TOPIC)
+
+    expect(consumer).toMatchObject({ type: 'queue/v2beta' })
+  })
+})

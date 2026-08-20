@@ -1,0 +1,110 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+# Two runs at once would deploy and migrate the same production database against each other.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+  TEST_DATABASE_BRANCH: ci-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  deploy:
+    name: Build, test, deploy, migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull the production environment
+        run: vercel pull --yes --environment=production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      # The build comes first so the suite can grep the client bundle that is about to ship. The
+      # same output is what the deploy step uploads, so the grep checks the real artefact.
+      - name: Build the production bundle
+        run: vercel build --prod
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      # A backstop for the drop step below, which is allowed to fail: Neon removes the branch on
+      # its own if the workflow never gets to.
+      - name: Choose when the throwaway database expires
+        id: test_database_expiry
+        run: echo "at=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Create a throwaway database for this run
+        id: test_database
+        uses: neondatabase/create-branch-action@6.3.1
+        with:
+          project_id: ${{ secrets.NEON_PROJECT_ID }}
+          branch_name: ${{ env.TEST_DATABASE_BRANCH }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          expires_at: ${{ steps.test_database_expiry.outputs.at }}
+
+      - name: Migrate the throwaway database
+        run: npm run migrate
+        env:
+          DIRECT_DATABASE_URL: ${{ steps.test_database.outputs.db_url }}
+
+      - name: Typecheck, lint and run the suite
+        run: npm run check
+        env:
+          DATABASE_URL: ${{ steps.test_database.outputs.db_url_pooled }}
+          DIRECT_DATABASE_URL: ${{ steps.test_database.outputs.db_url }}
+
+      # Housekeeping must not decide whether a green commit ships, so a failure here is a warning.
+      - name: Drop the throwaway database
+        if: always()
+        continue-on-error: true
+        uses: neondatabase/delete-branch-action@v3.2.1
+        with:
+          project_id: ${{ secrets.NEON_PROJECT_ID }}
+          branch: ${{ env.TEST_DATABASE_BRANCH }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+
+      # Everything below runs only on a green suite: a failed step above leaves the job failed,
+      # and these steps carry no `if`, so GitHub skips them.
+      - name: Deploy the bundle the suite ran against
+        run: vercel deploy --prebuilt --prod
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      # Last, not from the build command: the build runs before the suite, so a migration there
+      # would reshape production and only then discover the tests were red. The cost is a short
+      # window where the new code is live against the old schema. The connection string comes from
+      # the environment `vercel pull` already wrote, so no sixth secret is needed; Node parses that
+      # file, because a shell sourcing it would expand a `$` or a backtick inside a password.
+      - name: Migrate production
+        run: |
+          DIRECT_DATABASE_URL="$(node --env-file=.vercel/.env.production.local \
+            -p 'process.env.DIRECT_DATABASE_URL ?? ""')"
+          if [ -z "$DIRECT_DATABASE_URL" ]; then
+            echo "::error::vercel pull wrote no DIRECT_DATABASE_URL; production cannot be migrated"
+            exit 1
+          fi
+          echo "::add-mask::$DIRECT_DATABASE_URL"
+          export DIRECT_DATABASE_URL
+          npm run migrate

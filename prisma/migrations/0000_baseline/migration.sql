@@ -1,0 +1,3 @@
+-- The schema starts empty. This migration exists so that the migration history, and the
+-- deployment step that applies it, are exercised from the first deployment rather than from
+-- whichever change first adds a table.
