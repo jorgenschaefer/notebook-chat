@@ -3,17 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POST as signInRoute } from '@/app/api/auth/sign-in/route'
 import { POST as signOutRoute } from '@/app/api/auth/sign-out/route'
 import { getCurrentUserIdForRequest } from '@/lib/auth/currentUser'
-import { hashPassword } from '@/lib/auth/passwordHash'
 import { hashSessionToken } from '@/lib/auth/sessionToken'
 import { prisma } from '@/lib/db/prismaClient'
-import { createUser } from '@/lib/users/seedUserStore'
 import { getUserByEmail } from '@/lib/users/userStore'
 import { runSeed } from './seedScript'
+import { TEST_ACCOUNT_PASSWORD, createTestAccount, removeTestAccounts } from './testAccounts'
 
 /** A domain of this file's own: the integration suite runs its files against one database. */
 const testDomain = '@sign-in-test.invalid'
 const email = `reviewer${testDomain}`
-const password = 'the password the account has'
+const password = TEST_ACCOUNT_PASSWORD
 
 /** The sessions of the account under test, which is the only account these tests may reason about. */
 async function sessionsOfTestAccount(): Promise<number> {
@@ -60,7 +59,7 @@ function requestCarrying(token: string): NextRequest {
 }
 
 async function removeTestData(): Promise<void> {
-  await prisma.user.deleteMany({ where: { email: { endsWith: testDomain } } })
+  await removeTestAccounts(testDomain)
   await prisma.rateLimitCounter.deleteMany({
     where: {
       OR: [{ subject: { endsWith: testDomain } }, { subject: { startsWith: '198.51.100.' } }],
@@ -71,7 +70,7 @@ async function removeTestData(): Promise<void> {
 beforeEach(async () => {
   clientAddress = nextAddress()
   await removeTestData()
-  await createUser(email, await hashPassword(password))
+  await createTestAccount('reviewer', testDomain)
 })
 
 afterEach(removeTestData)

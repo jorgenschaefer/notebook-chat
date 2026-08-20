@@ -8,11 +8,28 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(cuid(2))
-  email        String    @unique
+  id           String     @id @default(cuid(2))
+  email        String     @unique
   passwordHash String
-  createdAt    DateTime  @default(now())
+  createdAt    DateTime   @default(now())
   sessions     Session[]
+  notebooks    Notebook[]
+}
+
+/// A user's unit of work and the boundary every other record is reached through: it owns its
+/// sources, its single conversation, and exactly one Gemini File Search store. The store's name
+/// stays null until a first source needs one, which keeps creating a notebook a database write
+/// with no external call in it to fail.
+model Notebook {
+  id                  String   @id @default(cuid(2))
+  ownerId             String
+  title               String
+  fileSearchStoreName String?
+  createdAt           DateTime @default(now())
+  owner               User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  /// The list a user opens: their own notebooks, newest first.
+  @@index([ownerId, createdAt])
 }
 
 model Session {

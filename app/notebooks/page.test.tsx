@@ -1,22 +1,41 @@
+// @vitest-environment jsdom
+import { screen, within } from '@testing-library/react'
 import { redirect } from 'next/navigation'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentUserId } from '@/lib/auth/currentUser'
+import { getNotebooksOwnedBy, type Notebook } from '@/lib/notebooks/notebookStore'
 import NotebooksPage from './page'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserId: vi.fn() }))
+vi.mock('@/lib/notebooks/notebookStore', () => ({ getNotebooksOwnedBy: vi.fn() }))
 vi.mock('next/navigation', () => ({
   redirect: vi.fn(() => {
     throw new Error('redirected')
   }),
-  useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }))
 
 const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
+const getNotebooksOwnedByStub = vi.mocked(getNotebooksOwnedBy)
 const redirectStub = vi.mocked(redirect)
+
+function notebook(id: string, title: string): Notebook {
+  return { id, title, fileSearchStoreName: null, createdAt: new Date('2026-08-20T12:00:00.000Z') }
+}
+
+async function renderNotebooksPage(): Promise<string> {
+  const markup = renderToStaticMarkup(await NotebooksPage())
+  document.body.innerHTML = markup
+
+  return markup
+}
 
 beforeEach(() => {
   getCurrentUserIdStub.mockReset()
+  getCurrentUserIdStub.mockResolvedValue('the-signed-in-user')
+  getNotebooksOwnedByStub.mockReset()
+  getNotebooksOwnedByStub.mockResolvedValue([])
   redirectStub.mockClear()
 })
 
@@ -26,20 +45,72 @@ describe('the notebook list', () => {
 
     await expect(NotebooksPage()).rejects.toThrow('redirected')
     expect(redirectStub).toHaveBeenCalledWith('/sign-in')
+    expect(getNotebooksOwnedByStub).not.toHaveBeenCalled()
   })
 
-  it('greets a signed-in user with a notebook list that is still empty', async () => {
-    getCurrentUserIdStub.mockResolvedValue('user-1')
+  it('asks for the notebooks of whoever the session names, and nobody else', async () => {
+    await renderNotebooksPage()
 
-    const markup = renderToStaticMarkup(await NotebooksPage())
+    expect(getNotebooksOwnedByStub).toHaveBeenCalledWith('the-signed-in-user')
+  })
 
-    expect(markup).toContain('Your notebooks')
-    expect(redirectStub).not.toHaveBeenCalled()
+  it('shows each notebook by its title, on a card that opens it', async () => {
+    getNotebooksOwnedByStub.mockResolvedValue([
+      notebook('aqueducts', 'Roman aqueducts'),
+      notebook('roads', 'Roman roads'),
+    ])
+
+    const markup = await renderNotebooksPage()
+
+    expect(markup).toContain('Roman aqueducts')
+    expect(markup).toContain('href="/notebooks/aqueducts"')
+    expect(markup).toContain('Roman roads')
+    expect(markup).toContain('href="/notebooks/roads"')
+  })
+
+  it('says whose list it is', async () => {
+    expect(await renderNotebooksPage()).toContain('Your notebooks')
   })
 
   it('offers the signed-in user a way back out', async () => {
-    getCurrentUserIdStub.mockResolvedValue('user-1')
+    expect(await renderNotebooksPage()).toContain('Sign out')
+  })
+})
 
-    expect(renderToStaticMarkup(await NotebooksPage())).toContain('Sign out')
+describe('a notebook list with nothing on it', () => {
+  it('says what a notebook is for, which a heading over an empty grid would not', async () => {
+    const markup = await renderNotebooksPage()
+
+    expect(markup).toContain('A notebook gathers the sources you want to ask questions about')
+  })
+
+  it('offers to create the first one from inside that same invitation', async () => {
+    await renderNotebooksPage()
+
+    // Inside it, not merely somewhere on the page: an invitation that explains notebooks and
+    // then leaves the reader to find the form elsewhere is not an invitation.
+    const invitation = screen
+      .getByText(/A notebook gathers the sources you want to ask questions about/)
+      .closest('div')
+
+    expect(invitation).not.toBeNull()
+    expect(within(invitation as HTMLElement).getByRole('button', { name: 'Create notebook' })).
+      toBeDefined()
+  })
+})
+
+describe('a notebook list with notebooks on it', () => {
+  beforeEach(() => {
+    getNotebooksOwnedByStub.mockResolvedValue([notebook('aqueducts', 'Roman aqueducts')])
+  })
+
+  it('leaves out the explanation the reader has plainly outgrown', async () => {
+    const markup = await renderNotebooksPage()
+
+    expect(markup).not.toContain('A notebook gathers the sources you want to ask questions about')
+  })
+
+  it('still offers to create another', async () => {
+    expect(await renderNotebooksPage()).toContain('Create notebook')
   })
 })

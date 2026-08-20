@@ -1,9 +1,9 @@
-import { readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { dirname, relative, resolve } from 'node:path'
 import { NextRequest } from 'next/server'
 import { describe, expect, it } from 'vitest'
-import vercelConfiguration from '@/vercel.json'
+import { filesUnder, isGenerated, isTest } from './projectFiles'
+import { allRouteHandlers, importRouteHandlers, queueConsumers } from './routeHandlers'
 
 /**
  * The routes that answer a request carrying no session, and the reason each one may.
@@ -21,31 +21,6 @@ const ROUTES_THAT_ANSWER_WITHOUT_A_SESSION = [
   'app/api/smoke/publish/route.ts',
 ]
 
-/**
- * Queue consumers, which have no unauthenticated case to answer: a `queue/v2beta` trigger makes
- * the function unreachable from the internet and invokable only by the queue infrastructure.
- * Read from the deployment configuration rather than listed, so the exemption follows the
- * consumers as they change.
- */
-const queueConsumers = Object.entries(vercelConfiguration.functions ?? {})
-  .filter(([, settings]) => 'experimentalTriggers' in settings)
-  .map(([path]) => path)
-
-/** Every extension the framework will treat as a route handler, not only the one in use today. */
-const ROUTE_HANDLER_FILES = /^route\.(ts|tsx|js|jsx|mts|mjs)$/
-
-/** Every route handler in the application, found on disk rather than listed. */
-function routeHandlers(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name)
-
-    if (entry.isDirectory()) return routeHandlers(path)
-
-    return ROUTE_HANDLER_FILES.test(entry.name) ? [relative(process.cwd(), path)] : []
-  })
-}
-
-const allRouteHandlers = routeHandlers('app/api')
 const routesThatMustRefuseAStranger = allRouteHandlers.filter(
   (route) =>
     !ROUTES_THAT_ANSWER_WITHOUT_A_SESSION.includes(route) && !queueConsumers.includes(route),
@@ -86,9 +61,10 @@ async function complaintsAboutAnsweringAStranger(
 }
 
 describe('the check that a route refuses a stranger', () => {
-  // Every route in the application is exempt today - the first route that must refuse a stranger
-  // arrives with the notebook list - so without this the check itself would go unexercised until
-  // then, and a mistake in it would surface as a route that quietly passed.
+  // The exempt table is what would hollow this out: were every route in it, the check below
+  // would pass over an empty list and a mistake in it would surface as a route that quietly
+  // passed. Driving it against a route that answers anyone keeps it honest whatever the table
+  // holds.
   it('complains about a route that answers one, so an exempt table does not leave it unproven', async () => {
     const routeThatAnswersAnyone: RouteHandlers = {
       GET: async () => Response.json({ title: 'a notebook that was not found' }, { status: 200 }),
@@ -127,10 +103,7 @@ describe('the route table', () => {
   it('refuses a request carrying no session on every route that is not exempt', async () => {
     const complaints = await Promise.all(
       routesThatMustRefuseAStranger.map(async (route) =>
-        complaintsAboutAnsweringAStranger(
-          await import(/* @vite-ignore */ pathToFileURL(join(process.cwd(), route)).href),
-          route,
-        ),
+        complaintsAboutAnsweringAStranger(await importRouteHandlers(route), route),
       ),
     )
 

@@ -1,0 +1,298 @@
+import { readFileSync } from 'node:fs'
+import { NextRequest } from 'next/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import NotebookPage from '@/app/notebooks/[notebookId]/page'
+import { getCurrentUserId } from '@/lib/auth/currentUser'
+import { issueSession } from '@/lib/auth/session'
+import {
+  createNotebookOwnedBy,
+  getNotebooksOwnedBy,
+  type Notebook,
+} from '@/lib/notebooks/notebookStore'
+import { filesUnder, isGenerated, isTest } from './projectFiles'
+import { allRouteHandlers, importRouteHandlers, queueConsumers } from './routeHandlers'
+import { createTestAccount, removeTestAccounts } from './testAccounts'
+
+/**
+ * The records one user owns, which another user is driven at every route against. Later work
+ * adds a source id, a message id, and a citation id beside the notebook.
+ */
+interface RecordsOfAnotherUser {
+  notebookId: string
+}
+
+/**
+ * Every route that addresses a record somebody owns, with what it takes to call it.
+ *
+ * The test below drives each entry as one user against another user's ids and requires a `404`.
+ * A route handler on disk that is in neither this registry nor one of the two sets below fails
+ * the test, so a route that reads an owned record cannot arrive without saying how to reach it.
+ * There are none yet: the notebook is read by a page rather than by a route, and the pages have
+ * their own case at the foot of this file.
+ */
+const OWNED_ROUTES: OwnedRoute[] = []
+
+interface OwnedRoute {
+  path: string
+  method: string
+  requestAgainst(records: RecordsOfAnotherUser, session: string): NextRequest
+}
+
+/**
+ * Authenticated routes that address no record: they answer about the caller's own data or
+ * create some, so there is no id of another user's to drive them against. They are called as one
+ * user instead, and what comes back may name nothing of the other user's.
+ */
+const COLLECTION_ROUTES: CollectionRoute[] = [
+  {
+    path: 'app/api/notebooks/route.ts',
+    method: 'POST',
+    requestAs: (session) =>
+      requestCarrying(session, 'https://notebooklm.example/api/notebooks', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'a notebook of my own' }),
+      }),
+  },
+]
+
+interface CollectionRoute {
+  path: string
+  method: string
+  requestAs(session: string): NextRequest
+}
+
+/**
+ * Routes that are not owner-scoped at all, and the reason each one is not. This mirrors the
+ * table of routes that answer without a session, because a route with no owner to scope to is
+ * the same route that has no session to scope by.
+ */
+const ROUTES_THAT_OWN_NOTHING = [
+  // Sign-in and sign-out act on a session rather than on anything a user owns.
+  'app/api/auth/sign-in/route.ts',
+  'app/api/auth/sign-out/route.ts',
+  // Temporary, and publishing a payload nobody owns. It goes away with this entry.
+  'app/api/smoke/publish/route.ts',
+]
+
+/** A domain of this file's own: the integration suite runs its files against one database. */
+const testDomain = '@cross-tenant-test.invalid'
+
+/** The 404 a page answers with, as `notFound()` raises it. */
+const PAGE_NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404'
+
+vi.mock('@/lib/auth/currentUser', async (importOriginal) => ({
+  // Only the page's way of asking who is signed in is stubbed, because a page reads the cookie
+  // through a request scope no test has. A route handler is handed its request and so is driven
+  // here with a real session cookie and the real reading of it.
+  ...(await importOriginal<typeof import('@/lib/auth/currentUser')>()),
+  getCurrentUserId: vi.fn(),
+}))
+
+const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
+
+type RequestDetails = NonNullable<ConstructorParameters<typeof NextRequest>[1]>
+
+/** A request as the browser would send it: whatever the route needs, plus the session cookie. */
+function requestCarrying(session: string, url: string, init: RequestDetails = {}): NextRequest {
+  const headers = new Headers(init.headers)
+  headers.set('cookie', `session=${encodeURIComponent(session)}`)
+
+  return new NextRequest(url, { ...init, headers })
+}
+
+type RouteHandlers = Record<string, unknown>
+
+/**
+ * What is wrong with how a route answered a user reaching for a record that is not theirs, empty
+ * when it answered as it should.
+ *
+ * The status is the whole point: `404` says the record is not there, which is all a user may
+ * learn about another user's data. A `403` says it is there and is somebody else's, which is the
+ * disclosure this exists to prevent - so "not 200" is not the check.
+ */
+async function complaintsAboutReachingAnotherUsersRecord(
+  handlers: RouteHandlers,
+  route: OwnedRoute,
+  records: RecordsOfAnotherUser,
+  session: string,
+): Promise<string[]> {
+  const handle = handlers[route.method]
+
+  if (typeof handle !== 'function') {
+    return [`${route.method} ${route.path} is registered but the route exports no such method`]
+  }
+
+  const response: Response = await handle(route.requestAgainst(records, session))
+
+  return response.status === 404
+    ? []
+    : [`${route.method} ${route.path} answered ${response.status} rather than 404`]
+}
+
+let signedIn = { id: '', session: '' }
+let anotherUser = { id: '', notebook: {} as Notebook }
+let anotherUsersRecords: RecordsOfAnotherUser = { notebookId: '' }
+
+const accountFor = (name: string) => createTestAccount(name, testDomain)
+const removeTestData = () => removeTestAccounts(testDomain)
+
+beforeEach(async () => {
+  await removeTestData()
+  const id = await accountFor('one-user')
+  signedIn = { id, session: await issueSession(id) }
+  getCurrentUserIdStub.mockResolvedValue(id)
+
+  const anotherUserId = await accountFor('another-user')
+  const theirNotebook = await createNotebookOwnedBy(anotherUserId, "another user's notebook")
+  anotherUser = { id: anotherUserId, notebook: theirNotebook }
+  anotherUsersRecords = { notebookId: theirNotebook.id }
+})
+
+afterEach(async () => {
+  vi.mocked(getCurrentUserId).mockReset()
+  await removeTestData()
+})
+
+describe('the check that a route hides a record belonging to somebody else', () => {
+  const drivenAgainst = (handlers: RouteHandlers) =>
+    complaintsAboutReachingAnotherUsersRecord(
+      handlers,
+      {
+        path: 'a route under test',
+        method: 'GET',
+        requestAgainst: () => new NextRequest('https://notebooklm.example/a-route-under-test'),
+      },
+      anotherUsersRecords,
+      signedIn.session,
+    )
+
+  it('complains about a route that hands the record over', async () => {
+    const complaints = await drivenAgainst({
+      GET: async () => Response.json({ title: "another user's notebook" }, { status: 200 }),
+    })
+
+    expect(complaints).toEqual(['GET a route under test answered 200 rather than 404'])
+  })
+
+  it('complains about a route that refuses the record rather than hiding it', async () => {
+    // The case the status is asserted for: a 403 answers "it exists, and it is not yours",
+    // which is the disclosure. A check for "not 200" would let this through.
+    const complaints = await drivenAgainst({
+      GET: async () => Response.json({ message: 'Forbidden.' }, { status: 403 }),
+    })
+
+    expect(complaints).toEqual(['GET a route under test answered 403 rather than 404'])
+  })
+
+  it('is satisfied by a route that answers that there is no such record', async () => {
+    const complaints = await drivenAgainst({
+      GET: async () => Response.json({ message: 'No such notebook.' }, { status: 404 }),
+    })
+
+    expect(complaints).toEqual([])
+  })
+
+  it('complains about a registry entry naming a method the route does not answer', async () => {
+    const complaints = await drivenAgainst({})
+
+    expect(complaints).toEqual([
+      'GET a route under test is registered but the route exports no such method',
+    ])
+  })
+})
+
+describe('the registry the check is driven from', () => {
+  it('was found on disk, without which every assertion over it holds vacuously', () => {
+    expect(allRouteHandlers.length).toBeGreaterThan(0)
+  })
+
+  it('accounts for every route handler in the application', () => {
+    const accountedFor = [
+      ...OWNED_ROUTES.map((route) => route.path),
+      ...COLLECTION_ROUTES.map((route) => route.path),
+      ...ROUTES_THAT_OWN_NOTHING,
+      ...queueConsumers,
+    ]
+
+    expect(allRouteHandlers.filter((route) => !accountedFor.includes(route))).toEqual([])
+  })
+
+  it('names only routes that exist, so a deleted one does not sit here proving nothing', () => {
+    for (const route of [
+      ...OWNED_ROUTES.map((entry) => entry.path),
+      ...COLLECTION_ROUTES.map((entry) => entry.path),
+      ...ROUTES_THAT_OWN_NOTHING,
+    ]) {
+      expect(allRouteHandlers).toContain(route)
+    }
+  })
+})
+
+describe('a user reaching for a record belonging to somebody else', () => {
+  it('is told there is no such record on every route that addresses one', async () => {
+    const complaints = await Promise.all(
+      OWNED_ROUTES.map(async (route) =>
+        complaintsAboutReachingAnotherUsersRecord(
+          await importRouteHandlers(route.path),
+          route,
+          anotherUsersRecords,
+          signedIn.session,
+        ),
+      ),
+    )
+
+    expect(complaints.flat()).toEqual([])
+  })
+})
+
+describe('a route that addresses no record at all', () => {
+  it('answers the user who called it with nothing belonging to anybody else', async () => {
+    for (const route of COLLECTION_ROUTES) {
+      const handlers = await importRouteHandlers(route.path)
+      const handle = handlers[route.method]
+      const where = `${route.method} ${route.path}`
+
+      if (typeof handle !== 'function') {
+        throw new Error(`${where} is registered but the route exports no such method`)
+      }
+
+      const response = await handle(route.requestAs(signedIn.session))
+      const body = await response.text()
+
+      // That it answered the caller at all is asserted first, because everything below holds
+      // trivially of a route that refused: a body with nothing in it names nobody's notebook.
+      expect(response.status, `${where} did not answer the user who called it`).toBeLessThan(400)
+      expect(body, where).not.toContain(anotherUsersRecords.notebookId)
+      expect(body, where).not.toContain("another user's notebook")
+      // And it left the other user where it found them, which a body scan cannot see.
+      expect(await getNotebooksOwnedBy(anotherUser.id), where).toEqual([anotherUser.notebook])
+    }
+  })
+})
+
+describe("a notebook page opened with somebody else's notebook id", () => {
+  async function openNotebook(notebookId: string): Promise<string | undefined> {
+    try {
+      await NotebookPage({ params: Promise.resolve({ notebookId }) })
+    } catch (error) {
+      return (error as { digest?: string }).digest
+    }
+
+    return undefined
+  }
+
+  it('is not there, rather than refused, which would say whose it is', async () => {
+    expect(await openNotebook(anotherUsersRecords.notebookId)).toBe(PAGE_NOT_FOUND)
+  })
+
+  it('is not there for an id no notebook carries either, which is the same answer', async () => {
+    expect(await openNotebook('a notebook nobody has ever created')).toBe(PAGE_NOT_FOUND)
+  })
+
+  it('is there for the user who owns it, without which the two above prove nothing', async () => {
+    const mine = await createNotebookOwnedBy(signedIn.id, 'a notebook of my own')
+
+    expect(await openNotebook(mine.id)).toBeUndefined()
+  })
+})
