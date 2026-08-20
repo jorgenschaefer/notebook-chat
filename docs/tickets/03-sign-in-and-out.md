@@ -1,6 +1,6 @@
 ---
 id: 03
-status: todo
+status: done
 depends_on: [02]
 spec: ../notebooklm-mvp.md
 spec_hash: 6ff7fff9bec6
@@ -47,3 +47,84 @@ spec_hash: 6ff7fff9bec6
 ## Verification
 - US-2.2's two cases must be asserted as *identical* responses - same status, same body, same timing class - not merely as two failures. The counter must also behave identically for an email with no account, or the `429` becomes the enumeration oracle C-5 exists to close.
 - US-0.3 is discharged manually against the deployed URL and recorded; the automated part is that the seed script produces accounts that this ticket's sign-in accepts.
+
+## Record
+**Commit:** `0f6f46c`.
+
+**US-0.3's manual half is not discharged.** The automated half is: the seed script runs as a
+child process in `tests/integration/signInAndOut.test.ts` and both accounts it creates are then
+signed in through this ticket's route. The manual half needs the deployed URL, and this branch
+has not been deployed - CI deploys from `main` only. `CLOUD_SETUP.md`'s seed step now ends with
+the check to run: open the deployed URL, sign in as each account, sign out again.
+
+**Decisions**
+- Sessions are read through two entry points, not one: `getCurrentUserId()` for server
+  components and `getCurrentUserIdForRequest(request)` for route handlers. `cookies()` from
+  `next/headers` throws outside a request scope, so a handler that used it could not be invoked
+  by the route-table test that C-3 rests on. Both resolve the token the same way -
+  `lib/auth/currentUser.ts:11`.
+- The submitted email is matched exactly as stored, not case-insensitively. Ticket 02 left this
+  question here. Case-insensitive matching was built first and reverted: Prisma's `mode:
+  'insensitive'` compiles to `ILIKE`, which made the submitted address a *pattern* - `%@…` with
+  a correct password signed in, and every distinct pattern opened its own rate-limit counter. An
+  address stored in one case and matched in another has to be normalised where it is written,
+  which is the seed script's business and not sign-in's - `lib/users/userStore.ts:9`.
+- A rate-limited attempt is counted before it is judged, and given back when the sign-in
+  succeeds. The spec is silent on ordering; checking first was built first and let thirty
+  parallel guesses through, since they all read the same pre-burst count -
+  `lib/rateLimit/rateLimit.ts:19`.
+- Windows are fixed and aligned to the epoch rather than sliding, so concurrent attempts agree
+  on which row to count against without reading anything first. The cost is that a subject may
+  spend its allowance at the end of one window and as much again at the start of the next -
+  `lib/rateLimit/rateLimit.ts:53`.
+- A request whose `x-forwarded-for` is not an IP address is counted as `unknown` rather than
+  under whatever it carried. The spec says only that the address comes from that header; an
+  oversized one reached a database key and answered 500 - `lib/http/clientAddress.ts:17`.
+- The cookie is named `session`, not `__Host-session`. C-11 names `HttpOnly`, `Secure` and
+  `SameSite=Lax`, and the prefix would add a constraint no criterion asks for -
+  `lib/auth/sessionCookie.ts:5`.
+- A refused sign-in answers `401` and a malformed one `400`; the spec names neither. `401` is
+  what C-3 gives an unauthenticated caller, and a malformed body says nothing about any account
+  - `app/api/auth/sign-in/route.ts:26`.
+- Nothing resets a subject's failed-attempt count except the window ending, or a sign-in that
+  succeeds. Rejected clearing the address count on success, which would let anyone holding one
+  valid account clear the address they are guessing from - `lib/auth/signIn.ts:78`.
+- The landing page gained a link to sign-in. It is not in `Touches`; without it the public URL
+  has no door - `app/page.tsx:14`.
+- Client components hold no logic beyond rendering: the `fetch` sits in its own module either
+  side, so both are testable in Node. `jsdom` and `@testing-library/react` were added to pin
+  what the components do with the outcome - `app/sign-in/signInFromBrowser.ts:1`.
+- The integration project runs its files one at a time. They share one database, and two files
+  seeding accounts at once read each other's rows as their own - `vitest.config.ts:24`.
+- Account writes moved from `lib/users/userStore.ts` to `lib/users/seedUserStore.ts`. US-1.5 is
+  then a property of the import graph rather than of a grep: nothing reachable from `app/`
+  contains a way to create an account - `lib/users/seedUserStore.ts:1`.
+- The migration deletes the session rows that existed before it. They carry no token hash, so
+  nothing can ever present one, and the new columns are `NOT NULL` -
+  `prisma/migrations/0002_session_token_and_rate_limit_counter/migration.sql:3`.
+
+**Unresolved**
+- **The `Origin` check compares against the host the request itself forwarded.** A caller that
+  can set `x-forwarded-host` nominates the origin it is then compared against. Not reachable
+  from a browser - the header is not CORS-safelisted, and no route answers `OPTIONS` - and the
+  alternative, pinning the origin to an environment variable, would refuse every preview
+  deployment. Raised by the code review and left as recorded residual risk.
+- **The leftmost `x-forwarded-for` entry is trusted as Vercel's.** If the platform ever appended
+  to a client-supplied header rather than writing its own, the per-address half of C-5 would
+  count whatever an attacker wrote. The ticket specifies this header and this entry; no test can
+  tell the two worlds apart, so it is verified by the platform's behaviour and nothing else.
+- **A rate-limited request still costs two counter writes before it is refused.** The counting
+  *is* the limit, so C-5's "no downstream work" holds, but the refusal path amplifies load
+  rather than shedding it. Short-circuiting it needs a read the burst-safety argument above
+  rules out.
+- **Nothing reaps expired sessions or closed counter windows.** Both tables only grow. Out of
+  this ticket's scope and small at two accounts, but it belongs in `ARCHITECTURE.md`'s residual
+  risks when ticket 13 writes them.
+- **The last round of fixes was not reviewed again.** The second code review found two blockers
+  in the first round's fixes - the `ILIKE` matching above, and seed emails differing only by
+  case collapsing into one account - and both were fixed after it, along with an untested
+  counter floor and a forgive that recomputed its window. The review budget was spent, so those
+  fixes carry their own tests and a run against the real application, but no third reader.
+- **`getCurrentUserIdForRequest` has no production caller yet.** The ticket names it as what
+  later routes must use, and it is exercised by tests, but the first route handler to go through
+  it arrives with ticket 04.
