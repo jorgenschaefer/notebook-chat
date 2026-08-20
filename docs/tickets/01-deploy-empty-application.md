@@ -1,6 +1,6 @@
 ---
 id: 01
-status: todo
+status: blocked
 depends_on: []
 spec: ../notebooklm-mvp.md
 spec_hash: 2925f3917363
@@ -42,3 +42,86 @@ spec_hash: 2925f3917363
 - **This ticket is built on the `notebooklm-mvp` branch, and its two criteria discharge on `main`.** The workflow triggers on pushes to `main`, so neither US-0.1 nor US-0.2 can be observed from the branch. Build and commit everything here - the workflow, `vercel.json`, the smoke path - then merge to `main` and observe the first run there: the suite gating the deploy, and the queue message reaching the consumer. **Being unable to observe them from the branch is expected and is not a halt.** Halt `blocked` only if the run on `main` fails - above all if Queues does not deliver to the push consumer, which is the outcome that sends the ingestion design back to `/discovery` rather than forward.
 - US-0.2's round trip must be observed **against the deployed application**, not against `vercel dev`. The consumer has no public URL, so the evidence is its invocation in the Vercel runtime logs; quote that line into this ticket's `Record`, and ticket 13 lists it among the manual checks. Whether Vercel Queues delivers to a push consumer on this account is the one unknown the whole ticket order exists to surface, and a local run does not answer it. If it cannot be made to work, halt `blocked`: there is deliberately no synchronous fallback, and tickets 05 through 12 all rest on it.
 - C-4's grep runs over the production build output the workflow already produced, not the dev server and not a build the test triggers itself.
+
+## Halt
+**Reason:** blocked
+
+Everything the ticket asks to be built is built, reviewed and committed on
+`notebooklm-mvp` as `861802e`, with the full suite green. What cannot be done from
+this run is the half of the ticket that is an observation: US-0.1 and US-0.2
+discharge on `main`, and this run has neither a GitHub credential to read an Actions
+run nor a Vercel token to read runtime logs. Merging blind would start a production
+deploy nobody could watch, and the ticket says to halt if that run fails - a
+judgement that needs someone who can see it.
+
+**What the human needs to do**
+
+1. Merge `notebooklm-mvp` into `main` and push. The workflow triggers on that push;
+   `vercel.json` keeps Vercel's own Git integration from racing it.
+2. Confirm **US-0.1**: the run reaches `Typecheck, lint and run the suite` before
+   `Deploy the bundle the suite ran against`, and exactly one production deployment
+   results, sourced from the workflow rather than from a push.
+3. Confirm **US-0.2**: `POST` to `/api/smoke/publish` on the deployed URL, note the
+   `publishedAt` it answers with, then find this line in the Vercel runtime logs:
+   `smoke message arrived: messageId=<id> publishedAt=<that timestamp> deliveryCount=1`
+   Quote it into a `Record` here. The consumer has no public URL, so that log line is
+   the only evidence there is.
+4. If Queues does not deliver to the push consumer, halt properly: there is no
+   synchronous fallback and tickets 05 through 12 all rest on it, so the ingestion
+   design goes back to `/discovery`.
+
+**Also worth knowing:** while checking how Prisma behaves with an empty migration
+history, a `prisma migrate deploy` fell through to the production connection string
+in `.env` and created an empty `_prisma_migrations` table there. It applied no
+migration and changed no data - the schema had no models - and the first pipeline run
+will record `0000_baseline` in it as normal. It is why `prisma.config.ts` now loads no
+`.env` file at all.
+
+**Decisions**
+- The spec's Design section calls for "the product name" but never gives one; took
+  `README.md`'s title rather than coining a second name - `app/page.tsx:4`.
+- shadcn 4 replaced base colours with presets; picked `vega`, the one whose base
+  colour is neutral and whose font is Inter, as the spec's Design section names both.
+  Rejected the CLI default `nova`, which is Geist - `components.json:3`.
+- Prisma 7 moved connection URLs out of the schema, so the pooled/unpooled split is
+  now two places: `prisma.config.ts` for Migrate, the client's adapter for the
+  application. Chose `@prisma/adapter-pg` over `@prisma/adapter-neon` because the
+  runtime is Node, not edge, so the WebSocket driver buys nothing -
+  `lib/db/prismaClient.ts:13`.
+- The schema has no models yet, so the baseline migration is empty. Added it anyway:
+  without any migration both `migrate deploy` steps exit zero having done nothing, and
+  the pipeline's migrate leg would first be exercised by ticket 02, after production
+  had already been deployed - `prisma/migrations/0000_baseline/migration.sql:1`.
+- Nothing loads a `.env` file for the CLI or the test run. Rejected the
+  `import 'dotenv/config'` that Prisma scaffolds: the file `vercel env pull` writes
+  points at production, so that line silently migrates production whenever a command
+  is run without an explicit environment - `prisma.config.ts:1`.
+- C-4's grep is stricter inside the pipeline than outside it: locally a plain
+  `next build` satisfies it, in CI every browser-facing root must have contributed
+  files and every operator-set credential must have a value to check against.
+  Rejected demanding the deployment output everywhere, which would make the suite
+  unrunnable without Vercel credentials - `tests/integration/clientSecrets.test.ts:56`.
+- TypeScript is held at 6.x and ESLint at 9.x, both because the lint toolchain breaks
+  on their next majors; the reason is recorded where a reader meets it -
+  `eslint.config.mjs:5`.
+
+**Unresolved**
+- The CI database is a copy-on-write clone of production rather than an empty one.
+  Both reviews raised it; the suggested fix does not work - a schema-only Neon branch
+  copies `_prisma_migrations` without its rows, so `migrate deploy` would re-run every
+  `CREATE TABLE` against tables that already exist (measured, not assumed). The other
+  option is `prisma migrate reset`, which Prisma itself refuses to let an agent run
+  unattended and which would sit in the pipeline one misconfigured variable away from
+  production. Documented in `CLOUD_SETUP.md` instead, including why not schema-only.
+- `app/api/smoke/publish/route.ts` is unauthenticated and unrate-limited, so one
+  request buys one billable consumer invocation and one log line. The ticket specifies
+  it open, there is no session mechanism to hook into until ticket 03, and a shared
+  secret would add a variable outside the documented inventory. It carries a comment
+  saying it is deliberate and temporary.
+- The consumer does not parse its payload. Only the project's own OIDC credential can
+  publish to the topic, so there is no reachable input to validate, and the route is
+  deleted with the topic.
+- Which connection string is pooled is configuration, not code: the code is pinned to
+  read `DATABASE_URL`, and the workflow is pinned to put the pooled branch string
+  there. Nothing asserts the string itself contains `-pooler`, because that would be
+  asserting the environment rather than the application.
