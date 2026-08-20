@@ -3,7 +3,7 @@ id: 12
 status: todo
 depends_on: [11]
 spec: ../notebooklm-mvp.md
-spec_hash: 2925f3917363
+spec_hash: 6ff7fff9bec6
 ---
 
 # Let a user delete a notebook and everything it holds

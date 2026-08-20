@@ -3,7 +3,7 @@ id: 05
 status: todo
 depends_on: [04]
 spec: ../notebooklm-mvp.md
-spec_hash: 2925f3917363
+spec_hash: 6ff7fff9bec6
 ---
 
 # Let a user add a pasted-text source and have it indexed

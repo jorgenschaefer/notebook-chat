@@ -94,17 +94,15 @@ jobs:
 
       # Last, not from the build command: the build runs before the suite, so a migration there
       # would reshape production and only then discover the tests were red. The cost is a short
-      # window where the new code is live against the old schema. The connection string comes from
-      # the environment `vercel pull` already wrote, so no sixth secret is needed; Node parses that
-      # file, because a shell sourcing it would expand a `$` or a backtick inside a password.
+      # window where the new code is live against the old schema. The connection string is the
+      # pipeline's own copy, because production credentials are write-only in Vercel and
+      # `vercel pull` returns nothing for them -- which is the point of storing them that way.
       - name: Migrate production
         run: |
-          DIRECT_DATABASE_URL="$(node --env-file=.vercel/.env.production.local \
-            -p 'process.env.DIRECT_DATABASE_URL ?? ""')"
           if [ -z "$DIRECT_DATABASE_URL" ]; then
-            echo "::error::vercel pull wrote no DIRECT_DATABASE_URL; production cannot be migrated"
+            echo "::error::the DIRECT_DATABASE_URL secret is not set; production cannot be migrated"
             exit 1
           fi
-          echo "::add-mask::$DIRECT_DATABASE_URL"
-          export DIRECT_DATABASE_URL
           npm run migrate
+        env:
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}

@@ -124,26 +124,24 @@ per notebook, and the API key is the only credential involved.
    There is deliberately no `SESSION_SECRET`. The session token is 256 bits of random stored as a
    SHA-256 hash, so nothing is signed and there is no key to manage.
 
-   **Do not mark any of these Sensitive.** Vercel's `sensitive` type is write-only: `vercel pull`
-   creates the environment file but cannot put values in it. Two things then break with no obvious
-   connection to the setting — the pipeline migrates production using the `DIRECT_DATABASE_URL`
-   that `vercel pull` returns, and C-4's test greps the shipped bundle for the real credential
-   *values* rather than only their names. Local development loses `vercel env pull` too. Plain
-   variables are still encrypted at rest; project-scoped tokens are what bound who can read them.
-
-   **Then check the values took.** An empty paste leaves a key with no value, and nothing surfaces
-   it until the feature that needs it is built. From a scratch directory:
+   **Do not enter these by hand.** `scripts/publishCredentials.ts` publishes them from `.env`,
+   which keeps Vercel and the pipeline reading the same values and catches the mistakes that hand
+   entry makes — an empty paste, or a seed password under the twelve characters US-1.3 requires:
 
    ```bash
-   VERCEL_ORG_ID=<org> VERCEL_PROJECT_ID=<project> \
-     npx vercel pull --yes --environment=production
-   node -e "const{parseEnv}=require('node:util'),fs=require('fs');\
-     const d=parseEnv(fs.readFileSync('.vercel/.env.production.local','utf8'));\
-     for(const k of Object.keys(d))console.log(k,(d[k]??'').length)"
+   node scripts/publishCredentials.ts            # says what it would do
+   node scripts/publishCredentials.ts --apply    # does it
    ```
 
-   Every credential should be comfortably long. A zero means an empty value; a six means a seed
-   password the seed script will refuse, since US-1.3 requires twelve.
+   **Credentials go in as `sensitive`, which is write-only.** The value is injected at build and
+   at runtime, and nothing reads it back out — not the dashboard, not `vercel env ls`, not
+   `vercel pull`, not a leaked project token. `vercel env add` defaults to sensitive for
+   production, so this is also what you get if you add one by hand without thinking about it.
+
+   Two consequences follow, and both are deliberate. The pipeline cannot read production values,
+   so it keeps its own copy of the one credential it needs — `DIRECT_DATABASE_URL`, as a GitHub
+   secret, written by the same script in the same run. And `vercel env pull` no longer bootstraps
+   a local environment, so `.env` is maintained by hand; see **Local development** below.
 
 ### 4b. Blob storage
 
@@ -210,6 +208,8 @@ integration in step 2 may have added the first already):
   inside it. Copy the value straight into the secret rather than through an editor; a truncated
   paste fails as `Could not retrieve Project Settings`, which reads like a permissions problem
 - `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` — both appear in `.vercel/project.json` after `vercel link`
+- `DIRECT_DATABASE_URL` — set by `scripts/publishCredentials.ts`, not by hand. The pipeline
+  migrates production with it, and cannot read it from Vercel because it is stored write-only
 
 CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
 to create a database branch per run, exports its connection string as `DATABASE_URL` for the
@@ -263,6 +263,11 @@ vercel env pull      # writes .env.local with every variable, including OIDC tok
 
 `.env` and `.env.local` are both gitignored. `vercel env pull` is what makes the Blob and Queues
 SDKs work locally — without the OIDC tokens they cannot authenticate off-platform.
+
+**It no longer brings credentials down with them.** They are stored write-only, so the pull writes
+the OIDC tokens and leaves the rest empty. `.env` is therefore maintained by hand, and it is the
+source `scripts/publishCredentials.ts` publishes from — so it is the file to edit when a credential
+changes, followed by a `--apply` run to push it.
 
 **Point the local database at a development branch, and re-point it after every pull.** Next.js
 auto-loads `.env.local` ahead of `.env`, so a `vercel env pull` leaves `DATABASE_URL` and
@@ -322,7 +327,8 @@ pipeline's last step has run.
 
 ## Before you call it set up
 
-- [ ] No environment variable is marked Sensitive, and `vercel pull` returns a non-empty value for every one
+- [ ] `node scripts/publishCredentials.ts` reports every credential at a sensible length, from the production line where there is one
+- [ ] Every credential reads `sensitive` in Vercel; `GEMINI_CHAT_MODEL` does not, because it is configuration
 - [ ] `NEON_API_KEY` and `NEON_PROJECT_ID` are GitHub secrets **only** — the application never sees them, so they do not belong in Vercel
 - [ ] `vercel.json` carries `git.deploymentEnabled.main = false`; the Actions workflow is what deploys
 - [ ] A push to `main` deploys only after a green suite, and a failing test blocks it

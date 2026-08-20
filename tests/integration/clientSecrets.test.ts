@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
-import { parseEnv } from 'node:util'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -29,9 +28,20 @@ const CREDENTIAL_ENVIRONMENT_VARIABLES = [
   'SEED_USER_B_EMAIL',
 ]
 
-/** What the deploy uploads, and where the pipeline's own environment lands beside it. */
+/** What the deploy uploads. */
 const DEPLOYMENT_OUTPUT = '.vercel/output/static'
-const DEPLOYMENT_ENVIRONMENT = '.vercel/.env.production.local'
+
+/**
+ * The credentials the pipeline holds a copy of, and can therefore check the bundle against by
+ * value rather than only by name. Production credentials are `sensitive` in Vercel -- write-only,
+ * unreadable even to the pipeline -- so this is deliberately short: only what the workflow already
+ * needs for another reason, rather than a second copy of every secret living in a second place.
+ *
+ * They come from the environment rather than from the file `vercel pull` writes, which is the
+ * trap this avoids: that file lists every variable, but a sensitive one arrives as the literal
+ * `[SENSITIVE]`. Grepping the bundle for that would pass every time and prove nothing.
+ */
+const CREDENTIALS_THE_PIPELINE_HOLDS = ['DIRECT_DATABASE_URL']
 
 /**
  * Everything the production build can put in front of a browser: the deployment output above, the
@@ -67,15 +77,11 @@ function filesUnder(root: string, extensions?: string[]): string[] {
 /** A short value would match everywhere and prove nothing; a real credential is never short. */
 const SHORTEST_CHECKABLE_CREDENTIAL = 12
 
-function deployedCredentials(): { variable: string; value: string }[] {
-  if (!existsSync(DEPLOYMENT_ENVIRONMENT)) return []
-
-  const deployed = parseEnv(readFileSync(DEPLOYMENT_ENVIRONMENT, 'utf8'))
-
-  return CREDENTIAL_ENVIRONMENT_VARIABLES.map((variable) => ({
+function checkableCredentials(): { variable: string; value: string }[] {
+  return CREDENTIALS_THE_PIPELINE_HOLDS.map((variable) => ({
     variable,
     // The build output is read as latin1, so the needle has to be its bytes, not its characters.
-    value: Buffer.from(deployed[variable] ?? '', 'utf8').toString('latin1'),
+    value: Buffer.from(process.env[variable] ?? '', 'utf8').toString('latin1'),
   })).filter(({ value }) => value.length >= SHORTEST_CHECKABLE_CREDENTIAL)
 }
 
@@ -113,13 +119,13 @@ describe('the production build output', () => {
   })
 
   it.skipIf(!runningInPipeline)('can be checked against deployed values, not only names', () => {
-    const checkable = deployedCredentials().map(({ variable }) => variable)
+    const checkable = checkableCredentials().map(({ variable }) => variable)
 
-    expect(CREDENTIALS_THE_OPERATOR_SETS.filter((v) => !checkable.includes(v))).toEqual([])
+    expect(CREDENTIALS_THE_PIPELINE_HOLDS.filter((v) => !checkable.includes(v))).toEqual([])
   })
 
   // The failure names the variable and the files, never the value.
-  describe.each(deployedCredentials())('the deployed value of $variable', ({ value }) => {
+  describe.each(checkableCredentials())('the deployed value of $variable', ({ value }) => {
     it('does not appear anywhere the browser can read it', () => {
       expect(filesContaining(files, value)).toEqual([])
     })
