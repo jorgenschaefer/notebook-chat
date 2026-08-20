@@ -264,6 +264,17 @@ vercel env pull      # writes .env.local with every variable, including OIDC tok
 `.env` and `.env.local` are both gitignored. `vercel env pull` is what makes the Blob and Queues
 SDKs work locally — without the OIDC tokens they cannot authenticate off-platform.
 
+**Point the local database at a development branch, and re-point it after every pull.** Next.js
+auto-loads `.env.local` ahead of `.env`, so a `vercel env pull` leaves `DATABASE_URL` and
+`DIRECT_DATABASE_URL` aimed at **production** — meaning `next dev` writes to the database a
+reviewer is looking at, and a stray `prisma migrate` reshapes it. That has already happened once
+here: an empty `_prisma_migrations` table was created on production before anyone noticed.
+
+Create a branch in the Neon console (or with the API) and put its pooled string in `DATABASE_URL`
+and its unpooled string in `DIRECT_DATABASE_URL`. Keeping the production pair commented out in
+`.env` makes them easy to find and impossible to load by accident. After any `vercel env pull`,
+either delete the two database lines from `.env.local` or override them there with the branch.
+
 Run the app with `vercel dev` if you want queue delivery to work locally; `next dev` is fine for
 everything else.
 
