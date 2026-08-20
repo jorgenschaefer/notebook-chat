@@ -24,7 +24,7 @@ spec_hash: b665244b43e4
 ## Provides
 - `User` and `Session` models. `Session` is defined here rather than in ticket 03 because US-1.2 deletes session rows, and a script cannot delete a table that does not exist.
 - A password hashing module over `@node-rs/argon2` - hash and verify - that ticket 03 verifies against at sign-in.
-- `prisma/seed.ts`, upserting by email, idempotent across runs, refusing weak or absent passwords before it writes anything.
+- `prisma/seed.ts`, upserting by email, idempotent across runs, refusing weak or absent passwords before it writes anything. It decides whether a password *changed* by verifying the new plaintext against the stored hash - argon2id is salted, so re-hashing the same password yields a different digest and comparing digests would report every run as a change and sign everyone out every deploy.
 
 ## Out of scope
 - Sign-in, sessions as a working mechanism, cookies. Ticket 03 owns them; this ticket only defines the row `Session` occupies.

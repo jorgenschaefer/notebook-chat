@@ -17,7 +17,7 @@ spec_hash: b665244b43e4
 - Every prior ticket. This one describes the system that now exists, so it must be written last or it describes an intention.
 
 ## Touches
-- `README.md`, which already carries the scope, the auth and ingestion decisions, and the known limitations, and now needs the setup and test-command sections it defers.
+- `README.md`, which already carries the scope, the auth and ingestion decisions, and the known limitations, and now needs the setup and test-command sections it defers. Check its claims against what was built rather than assuming they still hold - it was written before the code.
 - `CLOUD_SETUP.md`, which is already written and should be referenced rather than duplicated.
 
 ## Provides

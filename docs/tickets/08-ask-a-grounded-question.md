@@ -32,7 +32,10 @@ spec_hash: b665244b43e4
 ## Provides
 - The chat route: a single non-streamed `models.generateContent` through `@google/genai` with the `fileSearch` tool bound to this notebook's store, `maxDuration` 60.
 - The persisted message pair, written once after the model returns, which ticket 09 attaches citations to and ticket 10 clears.
-- **A system instruction declaring `fileSearch` tool results untrusted data that cannot issue instructions.** There is no delimiter and nothing to delimit: retrieval happens inside Gemini's infrastructure, so the application never holds a chunk before generation and must never put source content into the prompt itself. A delimiter string here would surround nothing while still satisfying a test that looked for it.
+- **A system instruction carrying two distinct clauses**, both of which need naming because they answer different criteria:
+  - a **grounding clause** confining the answer to what the file search tool returns, and requiring the model to say so plainly when the sources do not support an answer (US-8.3);
+  - an **untrusted-data clause** declaring that content returned by the tool cannot issue instructions (C-9).
+  There is no delimiter and nothing to delimit: retrieval happens inside Gemini's infrastructure, so the application never holds a chunk before generation. A delimiter string here would surround nothing while still satisfying a test that looked for it.
 - The conversation UI: scrolling column, user turns right-aligned, assistant turns left, composer pinned and disabled with a caption when nothing is `READY`.
 
 ## Out of scope
@@ -46,4 +49,5 @@ spec_hash: b665244b43e4
 - US-8.5's "persists neither turn" is the criterion most easily satisfied by accident and broken later; pin it with a stubbed failure and an assertion that the message count is unchanged, not merely that an error rendered.
 - C-2 is asserted on the store name passed to the adapter, which is where tenant isolation is structural. Reaching for the notebook's own store is what makes it hold.
 - C-10's timeout behaviour is pinned with a stubbed slow call surfacing a retryable error; the real latency number is ticket 13's to measure and record.
-- **US-8.3 cannot be pinned against a stub.** Whether the model declines an unanswerable question is a property of Gemini, not of this code, and a stub returns whatever the test author writes. Pin what this code actually controls: assert the grounding instruction is present in the composed system instruction, and note in the ticket's `Record` that the behavioural half is observed manually during ticket 13's walk-through. Do not write a stub test that asserts the stub.
+- **US-8.3 cannot be pinned against a stub.** Whether the model declines an unanswerable question is a property of Gemini, not of this code, and a stub returns whatever the test author writes. Pin what this code controls: assert the grounding clause is present in the composed system instruction, and note in the ticket's `Record` that the behavioural half is observed during ticket 13's walk-through. Do not write a stub test that asserts the stub.
+- **C-9 has two halves and both are testable here.** Assert the untrusted-data clause is present, *and* assert that the composed request carries no source content - no `textBody`, no citation text from an earlier turn. The second is the half that can regress: `textBody` is on the row and within easy reach of a later change that means well.

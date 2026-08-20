@@ -15,11 +15,13 @@ spec_hash: b665244b43e4
 
 ## Preconditions
 - Ticket 11 established external-first deletion ordering for a single source; this ticket applies the same rule to the aggregate.
+- Ticket 07 provides the Blob adapter, whose object deletion US-11.1 needs for every stored PDF; ticket 10 provides the confirmation dialog.
 
 ## Touches
 - The notebook list and the notebook view, which gain the delete action.
 - The owner-scoped data-access module, which gains notebook deletion.
-- The Gemini File Search adapter from ticket 05, which gains store deletion - its first caller is here.
+- The Gemini File Search adapter from ticket 05, which gains store deletion - the one operation deliberately deferred, whose first caller is here.
+- The Blob adapter from ticket 07. Delete the notebook's objects by iterating its sources rather than by prefix: the source rows are the record of what exists, and a prefix sweep would delete by a naming convention instead of by ownership.
 - The cross-tenant route registry from ticket 04, which gains the delete route.
 
 ## Provides

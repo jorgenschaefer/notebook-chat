@@ -232,11 +232,15 @@ enforces. The cost is the mirror image: a browser that requests a token and then
 a row in `PENDING` with no bytes behind it, and nothing sweeps it up. It is visible in the
 notebook and the user can delete it, which is the recovery path rather than a background job.
 
-**Prompt injection is mitigated, not solved.** Retrieved source content is delimited and the model
-is instructed to treat it as untrusted data. A document that carries instructions can still
+**Prompt injection is mitigated, not solved.** The model is instructed that content returned by the
+file search tool is untrusted data which cannot issue instructions, and no source content is ever
+placed in the prompt itself. There is nothing to delimit: retrieval happens inside Gemini, so the
+application never holds a retrieved chunk before generation. A document that carries instructions can still
 influence an answer. Citations are the mitigation that does hold: they come only from grounding
 metadata, so a claim can always be checked against what was actually retrieved.
 
-**Two properties are not covered by CI.** Direct-to-Blob upload of a large PDF and end-to-end
-answer latency are verified by hand against the deployed application. There is no browser-level
+**Several properties are not covered by CI.** Direct-to-Blob upload of a large PDF, end-to-end
+answer latency, the refusal of an unauthenticated fetch of a stored object, the queue round-trip,
+and whether the model actually declines an unanswerable question are all verified by hand against
+the deployed application and recorded in `ARCHITECTURE.md`. There is no browser-level
 test suite, so the reviewer's path through the product is the one thing no test protects.

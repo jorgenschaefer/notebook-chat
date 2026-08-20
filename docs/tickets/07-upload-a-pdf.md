@@ -33,17 +33,20 @@ spec_hash: b665244b43e4
   1. **Create-source route** - authorises, enforces the per-notebook cap and the daily limit, validates the declared size and content type, creates the `PENDING` row, and returns its id and nothing else.
   2. **The browser** derives `sources/{sourceId}.pdf` from that id and calls `upload()` against the token route.
   3. **Token route** (`handleUpload`) - re-derives the pathname from the row it finds, refuses if the client's pathname does not match a `PENDING` PDF source owned by this user, and mints a token scoped to that pathname.
-  4. **Notify route** (`onUploadCompleted`, or a route the client calls after) - reads the stored object's leading bytes and either publishes the ingestion message or deletes the object and marks the source `FAILED`.
+  4. **Notify route, called by the browser** once `upload()` resolves - reads the stored object's leading bytes and either publishes the ingestion message or deletes the object and marks the source `FAILED`. It is an authenticated, owner-scoped route like any other.
+
+  The token route must also configure the token itself: `maximumSizeInBytes` at 20 MB, `allowedContentTypes: ['application/pdf']`, and `addRandomSuffix: false` - the suffix would break the derived pathname that the notify route and the consumer both rely on to find the object.
 - A Blob adapter over `@vercel/blob` - mint a client token, read an object, delete an object - as the only place the SDK is touched. Tickets 11 and 12 delete objects through it.
 
 ## Out of scope
 - Any route that serves a PDF back to the browser, any signed read URL, and any embedded viewer. All are non-goals, and C-14 forbids the first two outright.
 - A sweeper or cron that cleans up abandoned `PENDING` rows. US-5.9 makes deletion the recovery path deliberately.
 - Multipart upload tuning. The 20 MB ceiling sits well under the threshold where it would matter.
+- **`onUploadCompleted`.** It is deliberately not used: it is an unauthenticated webhook Vercel calls back into the token route, which would force a fourth exemption into ticket 03's route-table test for a handler that must answer `200` without a session. US-5.2 describes the browser notifying the API, and that is the shape to build.
 - Source formats beyond PDF.
 
 ## Verification
 - C-8 cannot be proved by a passing request; assert that no route handler accepts a multipart body. The real proof is the manual 15 MB upload ticket 13 records.
 - **C-14 is about read access, and the client-upload token is not a violation of it.** The spec's own verification for C-14 asserts that the client-upload token is minted with private access, so a write token reaching the browser is the design, not a leak. What must not appear in any response body is a Blob **URL or pathname** - and under the handshake above none does, because the create-source route returns only an id and the client derives the pathname itself. Assert that over response bodies, not over the rendered page.
 - **US-5.6 is pinned here, end to end, for the PDF path** - store claimed, PDF uploaded from Blob under the source id as `displayName`, polled, `READY` only on `STATE_ACTIVE`. Ticket 05 built and tested that machinery for the text path; this ticket owns the criterion and must drive it through a PDF.
-- US-5.3 must be pinned at the token route, not only in the browser. A client-side check the server does not repeat is not a check.
+- **US-5.3 is pinned at the create-source route, not the token route.** `onBeforeGenerateToken` receives only the pathname, the client payload and the multipart flag - it never sees a declared size or content type, so C-7's "before an upload token is minted" check lives one step earlier, where the declaration arrives. A client-side check the server does not repeat is not a check; assert the refusal server-side and assert that no `Source` row was created. Assert the token configuration separately, since Blob enforcing the 20 MB ceiling is a second line that does not replace the first.

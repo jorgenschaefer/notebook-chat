@@ -21,6 +21,7 @@ spec_hash: b665244b43e4
 
 ## Provides
 - Clearing as the single exception to messages being append-only: the whole conversation goes at once, and nothing edits or removes an individual turn.
+- **The confirmation dialog every destructive action shares** - this is the first one, and the Design section requires the rest to look identical. It names what will be removed rather than asking a generic "are you sure"; tickets 11 and 12 reuse it.
 
 ## Out of scope
 - Deleting or editing an individual message. The exception is deliberately whole-conversation only.

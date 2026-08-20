@@ -32,6 +32,7 @@ spec_hash: b665244b43e4
 - **A `Citation` that survives its `Source`.** `sourceId` is nullable and the relation is `onDelete: SetNull` - never `Cascade`. US-9.4 requires a citation to render its stored text after its source is gone, so the natural cascading relation makes that criterion unsatisfiable, and ticket 11 discovers it far too late to change the migration.
 - Marker placement from the persisted offsets, so a reload reproduces the same positions without re-reading the answer.
 - The citation panel as a right-hand sheet, with the text and PDF variants the Design section describes.
+- **How a text citation locates its passage**: match the stored cited text inside the source's `textBody` on whitespace-normalised content, and when no match is found - which chunking makes normal rather than rare - render the stored cited text on its own without surrounding context. The passage is what verifies the claim; the surrounding body is a convenience, and failing to find it is not an error state to surface.
 
 ## Out of scope
 - An embedded PDF viewer, or any path that serves the stored file. Non-goals, and C-14 forbids them.

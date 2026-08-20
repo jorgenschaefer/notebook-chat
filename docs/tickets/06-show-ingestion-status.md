@@ -20,7 +20,7 @@ spec_hash: b665244b43e4
 - The cross-tenant route registry from ticket 04, which gains the source-status route.
 
 ## Provides
-- **An authenticated, owner-scoped JSON route returning one notebook's sources and their statuses**, polled every 2 seconds from the notebook view while any source is non-terminal and stopped once all are `READY` or `FAILED`. It is an owned route like any other: it resolves through the data-access module (C-1), it is covered by ticket 03's route-table test, and it goes into ticket 04's cross-tenant registry.
+- **An authenticated, owner-scoped JSON route returning one notebook's sources and their statuses**, polled every 2 seconds from the notebook view while any source is non-terminal and stopped once all are `READY` or `FAILED`. It is an owned route like any other: it resolves through the data-access module (C-1), it is covered by ticket 03's route-table test, and it goes into ticket 04's cross-tenant registry. **It returns a projection, never the `Source` row** - id, kind, display name, status, and failure reason only. Serialising the row would put `blobPathname` in a response body, which is exactly what C-14 forbids and what ticket 07's assertion will later catch.
 - The status affordances the Design section names: a spinner for `PENDING` and `INDEXING`, a muted check for `READY`.
 
 ## Out of scope

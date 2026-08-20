@@ -26,7 +26,8 @@ spec_hash: b665244b43e4
 - The application shell: top bar with product name, current notebook title, and account menu.
 - The notebook list and its empty state, and the create flow, replacing ticket 03's placeholder `/notebooks` page. The list is the surface ticket 05 extends with a source count.
 - **The notebook detail page US-3.1 lands on**: the two-pane frame the Design section describes, sources left and conversation right, stacking below `md`. Both panes are empty here - ticket 05 fills the left, ticket 08 the right.
-- **A cross-tenant test driven by an explicit route registry**: each owned route is listed with the method and fixture needed to call it, and the test drives every entry as user A against user B's ids expecting `404`. A route handler on disk that is missing from the registry fails the test, which is what forces later tickets to extend it rather than quietly leaving C-1 covering only these two routes. Tickets 05 through 12 each add their own routes to it.
+- **A cross-tenant test driven by an explicit route registry**: each owned route is listed with the method and fixture needed to call it, and the test drives every entry as user A against user B's ids expecting `404`. A route handler on disk that is neither in the registry nor in the **non-owned set** fails the test, which is what forces later tickets to extend it rather than quietly leaving C-1 covering only these two routes. Tickets 05 through 12 each add their own routes to it.
+- **The non-owned set**, which mirrors ticket 03's exemptions because the same handlers are not owner-scoped: queue consumers derived from `vercel.json`, plus a named constant holding the sign-in route, the sign-out route, and ticket 01's temporary `app/api/smoke/publish/route.ts`. Ticket 05 removes the smoke entry when it deletes the route.
 
 ## Out of scope
 - Sources, chat, and any Gemini call. US-3.3 is satisfied by *not* creating a store, so no File Search code belongs here at all.

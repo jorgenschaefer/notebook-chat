@@ -16,15 +16,15 @@ spec_hash: b665244b43e4
 - **C-1** - deletion resolves through the owner-scoped module
 
 ## Preconditions
-- Ticket 05 provides the Gemini File Search adapter's document deletion; ticket 07 provides the Blob adapter's object deletion.
+- Ticket 05 provides the Gemini File Search adapter, including document deletion and lookup by `displayName` - both already exist, because C-12's redelivery rule needed them. Ticket 07 provides the Blob adapter's object deletion. Ticket 10 provides the confirmation dialog.
 - Ticket 08 provides the chat path US-10.2 asserts against.
 - Ticket 09 provides `Citation`, whose stored text must survive its source (US-9.4).
 
 ## Touches
 - The source list item's overflow menu, and the `FAILED` affordance ticket 06 deliberately left to this ticket.
 - The owner-scoped data-access module, which gains source deletion.
-- The Gemini File Search adapter from ticket 05, which gains document deletion - it was deliberately left out until it had a caller.
 - The cross-tenant route registry from ticket 04, which gains the delete route.
+- The confirmation dialog ticket 10 built, reused unchanged.
 
 ## Provides
 - External-first deletion ordering - store, then Blob, then the row - with a failed external step aborting before anything is removed. Ticket 12 follows the same ordering for a whole notebook.

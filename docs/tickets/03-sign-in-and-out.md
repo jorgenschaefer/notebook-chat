@@ -30,10 +30,12 @@ spec_hash: b665244b43e4
 - **A signed-in landing route at `/notebooks`**, which US-2.1 requires somewhere to land. It renders an authenticated empty page; ticket 04 fills it with the real list and names it in `Touches`.
 - **The authenticated-request helper every later route and server component uses to obtain the current user's id.** This is the single chokepoint C-1 depends on, so later tickets must reach for it rather than reading the cookie themselves.
 - The `Origin` check applied to mutating requests before any handler runs.
+- The client address used by C-5's per-address limit, taken from the leftmost entry of `x-forwarded-for` as Vercel sets it. Do not trust a client-supplied `x-real-ip` or a `x-forwarded-for` the platform did not write.
 - **A rate-limit counter keyed by scope, subject, and window**, where the subject is a string. Tickets 05, 07 and 08 apply it to their own routes; only the sign-in limits are configured here.
-- A route-table test that **enumerates route handlers from the filesystem** rather than listing them, so C-3 and US-1.5 keep holding as later tickets add routes without anyone remembering to extend the test. Its exemptions are three, and no more:
+- **Every mutation and every client-initiated read in this application is a route handler under `app/api/**`. No Server Actions.** The conventions permit a Server Action to serve as both API function and controller, and here that would be wrong: both tenancy tests - this ticket's route-table test and ticket 04's cross-tenant registry - work by enumerating route handlers on disk, and a Server Action is not one. Building a mutation as a Server Action silently removes it from the surface C-1 and C-3 are verified over. Later tickets follow this without restating it.
+- A route-table test that **enumerates route handlers under `app/api/**` from the filesystem** rather than listing them, so C-3 and US-1.5 keep holding as later tickets add routes without anyone remembering to extend the test. Its exemptions are three, and no more:
   - **Queue consumers**, derived from `vercel.json`'s `experimentalTriggers` rather than hardcoded, so the exemption follows the consumer as tickets 05 and 07 evolve it. C-3 excludes them because a `queue/v2beta` function has no public URL at all.
-  - **`/` and the sign-in route**, as a two-entry constant with a comment saying that adding to it is a security decision.
+  - **The sign-in and sign-out routes**, as a named constant with a comment saying that adding to it is a security decision. `/` needs no entry: it is a page, not a route handler, and the enumeration covers handlers only. Pages that require a session redirect to sign-in rather than answering `401`, which is why they are outside this test.
   - **`app/api/smoke/publish/route.ts`** from ticket 01, which is unauthenticated and temporary. Ticket 05 deletes the route and this exemption together.
 
 ## Out of scope
