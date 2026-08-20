@@ -3,7 +3,7 @@ id: 02
 status: todo
 depends_on: [01]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Seed exactly two accounts from the environment

@@ -3,7 +3,7 @@ id: 05
 status: todo
 depends_on: [04]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user add a pasted-text source and have it indexed
@@ -28,7 +28,7 @@ spec_hash: b665244b43e4
 - Ticket 01 provides a proven queue publish-and-consume path and a temporary smoke consumer.
 
 ## Touches
-- The Prisma schema gains `Source` with the fields the spec's Work objects section names.
+- The Prisma schema gains `Source` with the fields the spec's Work objects section names, **including `title`** - the user's title here, the uploaded filename in ticket 07. It is non-empty and bounded like a notebook title, and it is what the source list, the citation panel and ticket 06's projection all render.
 - **Every trace of ticket 01's smoke path is deleted here**: the publisher at `app/api/smoke/publish/route.ts`, the consumer at `app/api/queues/smoke/route.ts`, the `smoke` trigger entry in `vercel.json`, the exemption ticket 03's route-table test carries for the publisher, and its entry in ticket 04's non-owned set. Leaving any of them behind leaves an unauthenticated route in the deployed application.
 - The cross-tenant route registry from ticket 04, which gains this ticket's source routes.
 - The notebook list gains its source count; the notebook view's left pane, framed and left empty by ticket 04, gains a source list rendering each source's status.
@@ -37,9 +37,10 @@ spec_hash: b665244b43e4
 ## Provides
 - The `Source` entity and its status machine, created and deleted only through its notebook.
 - **The ingestion topic and its consumer** - the one path both source kinds take. Ticket 07 adds the PDF branch to this consumer rather than building a second one.
-- **A Gemini File Search adapter carrying the four operations this ticket uses**: create a store, upload a document, find a store's documents by `displayName` (which also serves the `STATE_*` poll), and delete a document. Document deletion belongs here despite ticket 11 being its user-facing caller: C-12's rule is *delete any document whose `displayName` is this source's id, then upload afresh*, so this ticket's own consumer deletes a document on every redelivery. It is the thin edge over `@google/genai`, and no other module may call the SDK directly. **Store deletion is the one operation deferred** - its first caller is ticket 12, six tickets away, and building it here would be the speculative generality the conventions forbid.
+- **A Gemini File Search adapter carrying the five operations this ticket uses**: create a store, delete a store, upload a document, find a store's documents by `displayName` (which also serves the `STATE_*` poll), and delete a document. It is the thin edge over `@google/genai`, and no other module may call the SDK directly.
+  Both deletions have their first caller *here*, in this ticket's own consumer, and neither is speculative: C-12's redelivery rule deletes a **document** whose `displayName` is this source's id before uploading afresh, and C-12's claim race has the losing consumer delete the **store** it just created, because `fileSearchStores.create` assigns the name so both consumers must create before either can lose. Tickets 11 and 12 are the user-facing callers of the same two operations, not the tickets that build them.
 - The compare-and-swap that claims a notebook's `fileSearchStoreName`, and the delete-by-`displayName`-then-upload rule that makes redelivery safe.
-- The per-notebook source cap, enforced wherever a source is created - ticket 07's token route reuses it.
+- The per-notebook source cap, enforced wherever a source is created - ticket 07's create-source route reuses it.
 
 ## Out of scope
 - PDF upload, Blob, and the consumer's Blob branch - ticket 07.

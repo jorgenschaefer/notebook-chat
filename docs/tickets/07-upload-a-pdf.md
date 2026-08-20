@@ -3,7 +3,7 @@ id: 07
 status: todo
 depends_on: [05]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user upload a PDF to a notebook
@@ -30,7 +30,7 @@ spec_hash: b665244b43e4
 
 ## Provides
 - **The upload handshake, which is two calls and not one.** `@vercel/blob/client`'s `upload()` takes the pathname as a *client* argument and `onBeforeGenerateToken` cannot rewrite it, so the pathname cannot be derived from a row that does not exist yet. The sequence is:
-  1. **Create-source route** - authorises, enforces the per-notebook cap and the daily limit, validates the declared size and content type, creates the `PENDING` row, and returns its id and nothing else.
+  1. **Create-source route** - authorises, enforces the per-notebook cap and the daily limit, validates the declared filename, size and content type, creates the `PENDING` row with `title` set to the filename, and returns its id and nothing else. The filename is user input like any other: validate and bound it, and never let it reach a pathname, which is derived from the id alone.
   2. **The browser** derives `sources/{sourceId}.pdf` from that id and calls `upload()` against the token route.
   3. **Token route** (`handleUpload`) - re-derives the pathname from the row it finds, refuses if the client's pathname does not match a `PENDING` PDF source owned by this user, and mints a token scoped to that pathname.
   4. **Notify route, called by the browser** once `upload()` resolves - reads the stored object's leading bytes and either publishes the ingestion message or deletes the object and marks the source `FAILED`. It is an authenticated, owner-scoped route like any other.
@@ -42,7 +42,7 @@ spec_hash: b665244b43e4
 - Any route that serves a PDF back to the browser, any signed read URL, and any embedded viewer. All are non-goals, and C-14 forbids the first two outright.
 - A sweeper or cron that cleans up abandoned `PENDING` rows. US-5.9 makes deletion the recovery path deliberately.
 - Multipart upload tuning. The 20 MB ceiling sits well under the threshold where it would matter.
-- **`onUploadCompleted`.** It is deliberately not used: it is an unauthenticated webhook Vercel calls back into the token route, which would force a fourth exemption into ticket 03's route-table test for a handler that must answer `200` without a session. US-5.2 describes the browser notifying the API, and that is the shape to build.
+- **Relying on `onUploadCompleted`.** `handleUpload` requires the callback, so supply it as a no-op and ignore its event: it is an unauthenticated webhook Vercel posts back to the token route, which the route's own auth guard refuses, harmlessly, because `upload()` resolves on the direct-to-Blob write rather than on the callback. Depending on it would force a fourth exemption into ticket 03's route-table test for a handler that must answer `200` without a session. US-5.2 describes the browser notifying the API, and that is the shape to build.
 - Source formats beyond PDF.
 
 ## Verification

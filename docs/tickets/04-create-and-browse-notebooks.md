@@ -3,7 +3,7 @@ id: 04
 status: todo
 depends_on: [03]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user create and browse their notebooks
@@ -25,8 +25,9 @@ spec_hash: b665244b43e4
 - **The owner-scoped data-access module: the only place a notebook-owned record is queried, and every entry point requires an owner id.** Tickets 05 through 12 must add their queries here rather than building Prisma calls in route handlers - C-1 holds only because there is one place to forget it.
 - The application shell: top bar with product name, current notebook title, and account menu.
 - The notebook list and its empty state, and the create flow, replacing ticket 03's placeholder `/notebooks` page. The list is the surface ticket 05 extends with a source count.
-- **The notebook detail page US-3.1 lands on**: the two-pane frame the Design section describes, sources left and conversation right, stacking below `md`. Both panes are empty here - ticket 05 fills the left, ticket 08 the right.
+- **The notebook detail page US-3.1 lands on**: the two-pane frame the Design section describes, sources left and conversation right, stacking below `md`. Both panes are empty here - ticket 05 fills the left, ticket 08 the right. Pages are outside both tenancy tests, which enumerate route handlers, so this ticket pins the page's own cross-tenant case directly: user A opening user B's notebook id gets `404`.
 - **A cross-tenant test driven by an explicit route registry**: each owned route is listed with the method and fixture needed to call it, and the test drives every entry as user A against user B's ids expecting `404`. A route handler on disk that is neither in the registry nor in the **non-owned set** fails the test, which is what forces later tickets to extend it rather than quietly leaving C-1 covering only these two routes. Tickets 05 through 12 each add their own routes to it.
+- **A collection-route set** for authenticated handlers that address no owned record - `POST /api/notebooks` is the first - which the test drives as user A and asserts never returns another user's data, rather than driving them against a B-owned id there is none of.
 - **The non-owned set**, which mirrors ticket 03's exemptions because the same handlers are not owner-scoped: queue consumers derived from `vercel.json`, plus a named constant holding the sign-in route, the sign-out route, and ticket 01's temporary `app/api/smoke/publish/route.ts`. Ticket 05 removes the smoke entry when it deletes the route.
 
 ## Out of scope

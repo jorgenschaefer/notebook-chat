@@ -3,7 +3,7 @@ id: 08
 status: todo
 depends_on: [07]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user ask a question and get an answer grounded in their sources

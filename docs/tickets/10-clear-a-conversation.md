@@ -3,7 +3,7 @@ id: 10
 status: todo
 depends_on: [09]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user clear a notebook's conversation

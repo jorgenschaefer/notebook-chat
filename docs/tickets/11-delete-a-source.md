@@ -1,9 +1,9 @@
 ---
 id: 11
 status: todo
-depends_on: [09, 06]
+depends_on: [09, 06, 10]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user delete a source from a notebook

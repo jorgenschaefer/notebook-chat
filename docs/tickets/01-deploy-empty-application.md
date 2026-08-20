@@ -3,7 +3,7 @@ id: 01
 status: todo
 depends_on: []
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Deploy an empty application from main with its tests gating the deploy
@@ -23,9 +23,10 @@ spec_hash: b665244b43e4
 ## Provides
 - A Next.js App Router application in TypeScript, with Tailwind and shadcn/ui initialised on the neutral palette the spec's Design section names.
 - **A public landing page at `/`.** It is a page rather than a route handler, so ticket 03's route-table test never enumerates it; C-3 exempts it as a matter of product behaviour, not as a test exemption.
-- Prisma pointed at Neon through the pooled connection string, with a migration workflow later tickets extend.
+- Prisma pointed at Neon through the pooled connection string for the application and the unpooled one for migrations, with a migration each later ticket extends as it adds models.
 - A Vitest setup with two layers later tickets write into: unit tests beside their subject, and an integration layer that runs against a real Neon branch database.
-- **A GitHub Actions workflow that builds, tests, then deploys, in that order**: `vercel pull` and `vercel build --prod` first, so the production bundle exists; then create a Neon branch, run the suite against it (C-4's grep reads that already-built bundle rather than building its own), and drop the branch; then, *only on a green suite*, `vercel deploy --prebuilt --prod`. Building before testing is deliberate - it is what lets C-4 assert against the artefact that actually ships, and it costs nothing because the same build is the one deployed.
+- **A GitHub Actions workflow that builds, tests, deploys, then migrates, in that order**: `vercel pull` and `vercel build --prod` first, so the production bundle exists; then create a Neon branch, migrate it, run the suite against it (C-4's grep reads that already-built bundle rather than building its own), and drop the branch; then, *only on a green suite*, `vercel deploy --prebuilt --prod`; then `prisma migrate deploy` against production.
+  **Migrations are a workflow step, not a build command.** The usual Vercel placement — `prisma migrate deploy && next build` — reshapes production before the suite has run, which under this ordering means a red build has already changed the schema. They also run over `DIRECT_DATABASE_URL`, because Prisma Migrate cannot use a transaction pooler; in CI the branch action supplies both strings. Building before testing is deliberate - it is what lets C-4 assert against the artefact that actually ships, and it costs nothing because the same build is the one deployed.
 - A proven queue publish-and-consume path on a **`smoke` topic**, kept deliberately separate from the `ingest-source` topic ticket 05 owns: `@vercel/queue`, a publisher at `app/api/smoke/publish/route.ts`, and a consumer at `app/api/queues/smoke/route.ts` declared through a `queue/v2beta` trigger in `vercel.json`.
   **All of it is temporary.** Ticket 05 deletes both routes and the trigger entry. Ticket 03's route-table test exempts the publisher by name until then, because it is unauthenticated and would otherwise fail that test the moment it is written.
 - A test that greps the production client bundle for every secret env var name and asserts no match, which keeps holding as later tickets add code.

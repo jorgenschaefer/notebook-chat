@@ -3,7 +3,7 @@ id: 12
 status: todo
 depends_on: [11]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user delete a notebook and everything it holds
@@ -20,7 +20,7 @@ spec_hash: b665244b43e4
 ## Touches
 - The notebook list and the notebook view, which gain the delete action.
 - The owner-scoped data-access module, which gains notebook deletion.
-- The Gemini File Search adapter from ticket 05, which gains store deletion - the one operation deliberately deferred, whose first caller is here.
+- The Gemini File Search adapter from ticket 05, which already has store deletion - built there for C-12's claim race, and reused here unchanged to delete the store of the notebook being removed. Do not add it; it exists.
 - The Blob adapter from ticket 07. Delete the notebook's objects by iterating its sources rather than by prefix: the source rows are the record of what exists, and a prefix sweep would delete by a naming convention instead of by ownership.
 - The cross-tenant route registry from ticket 04, which gains the delete route.
 

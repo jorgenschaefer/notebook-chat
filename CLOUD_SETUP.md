@@ -85,11 +85,15 @@ per notebook, and the API key is the only credential involved.
 ### 4a. The project
 
 1. Sign up at [vercel.com](https://vercel.com) and **Add New → Project**, importing the GitHub
-   repository. Vercel then deploys `main` on every push.
+   repository.
+1. **Turn off automatic production deploys** under **Settings → Git**. The Git integration deploys
+   on push without waiting for a check, which would race the test suite; CI deploys instead, only
+   after the suite is green. Leave preview deploys on if you want them.
 2. Add the environment variables under **Settings → Environment Variables**, for Production,
    Preview and Development:
 
    - `DATABASE_URL` — the pooled string from step 2
+   - `DIRECT_DATABASE_URL` — the **unpooled** string, same dashboard, host without `-pooler`. Prisma Migrate cannot run over a transaction pooler; the application never uses this one
    - `GEMINI_API_KEY` — from step 3
    - `GEMINI_CHAT_MODEL` — e.g. `gemini-3.6-flash`
    - `SEED_USER_A_EMAIL`, `SEED_USER_A_PASSWORD`
@@ -160,15 +164,18 @@ depends on it and there is no synchronous fallback.
 
 ## 5. GitHub Actions
 
-Add two repository secrets under **Settings → Secrets and variables → Actions** (the Neon GitHub
+Add these repository secrets under **Settings → Secrets and variables → Actions** (the Neon GitHub
 integration in step 2 may have added the first already):
 
 - `NEON_API_KEY`
 - `NEON_PROJECT_ID`
+- `VERCEL_TOKEN` — **Account settings → Tokens** on Vercel
+- `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` — both appear in `.vercel/project.json` after `vercel link`
 
 CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
 to create a database branch per run, exports its connection string as `DATABASE_URL` for the
-test job, and deletes the branch afterwards. Tests therefore run against a clean, correctly
+test job, and deletes the branch afterwards. Only if the suite passes does the workflow go on to
+build and deploy — that ordering is the whole reason automatic deploys are off. Tests therefore run against a clean, correctly
 migrated database every time, without a shared test database to pollute or a Docker service to
 start.
 
@@ -211,6 +218,7 @@ everything else.
 | Variable | Set by | Where |
 | --- | --- | --- |
 | `DATABASE_URL` | You, from Neon (pooled) | Vercel env |
+| `DIRECT_DATABASE_URL` | You, from Neon (unpooled) | Vercel env, migrations only |
 | `GEMINI_API_KEY` | You, from AI Studio | Vercel env |
 | `GEMINI_CHAT_MODEL` | You | Vercel env |
 | `BLOB_READ_WRITE_TOKEN` | Created with the Blob store | Vercel env |
@@ -221,11 +229,14 @@ everything else.
 | `SEED_USER_B_EMAIL` / `_PASSWORD` | You (12+ chars) | Vercel env |
 | `NEON_API_KEY` | You, from Neon | GitHub Actions secret |
 | `NEON_PROJECT_ID` | You, from Neon | GitHub Actions secret |
+| `VERCEL_TOKEN` | You, from Vercel account settings | GitHub Actions secret |
+| `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` | `.vercel/project.json` after `vercel link` | GitHub Actions secret |
 | Queues credentials | — | None. OIDC, automatic |
 
 ## Before you call it set up
 
-- [ ] A push to `main` deploys, and a failing test blocks the deploy
+- [ ] Automatic production deploys are **off**; the Actions workflow is what deploys
+- [ ] A push to `main` deploys only after a green suite, and a failing test blocks it
 - [ ] The deployed URL loads
 - [ ] Both seeded accounts can sign in
 - [ ] A message published on the deployed app reaches the consumer (see 4c)

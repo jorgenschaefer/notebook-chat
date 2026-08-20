@@ -3,7 +3,7 @@ id: 09
 status: todo
 depends_on: [08]
 spec: ../notebooklm-mvp.md
-spec_hash: b665244b43e4
+spec_hash: 2055395002a9
 ---
 
 # Let a user inspect the citations on an answer
@@ -25,6 +25,7 @@ spec_hash: b665244b43e4
 ## Touches
 - The Prisma schema gains `Citation`.
 - The chat route's write, which now persists citations alongside the assistant turn in the same write.
+- The cross-tenant route registry from ticket 04, which gains the route serving a source's stored text to the citation panel. Do not ship every source's `textBody` in the notebook page's payload to avoid the route - 20 sources of 200,000 characters is not a page.
 - The assistant message rendering, which so far shows plain text.
 
 ## Provides
