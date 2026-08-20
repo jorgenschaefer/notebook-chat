@@ -86,6 +86,12 @@ per notebook, and the API key is the only credential involved.
 
 1. Sign up at [vercel.com](https://vercel.com) and **Add New → Project**, importing the GitHub
    repository.
+
+   The project is created before the application exists, so Vercel detects no framework and
+   leaves the preset empty. An empty preset makes it look for functions in a top-level `api/`
+   directory and ignore App Router route handlers entirely, which breaks the queue consumer's
+   trigger. `vercel.json` pins `"framework": "nextjs"` so the setting lives in the repository
+   rather than depending on what the dashboard happened to detect on a day the repo was empty.
 2. **Nothing to switch off here.** Automatic production deploys are disabled in `vercel.json`
    rather than in the dashboard — there is no setting for it under **Settings → Git**, which only
    covers the Git connection, LFS and deploy hooks. Ticket 01 writes it:
