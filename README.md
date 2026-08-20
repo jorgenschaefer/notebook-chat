@@ -43,12 +43,12 @@ prefixed `NEXT_PUBLIC_`, and none reaches the browser.
 | `GEMINI_API_KEY` | Google AI Studio, for generation and File Search |
 | `GEMINI_CHAT_MODEL` | Chat model id, e.g. `gemini-3.6-flash`. Configurable because model ids go stale |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob, private store, read-write |
-| Vercel Queues binding | Whatever the push consumer requires to publish and receive |
 | `SEED_USER_A_EMAIL`, `SEED_USER_A_PASSWORD` | First seeded account. The seed refuses a password under 12 characters |
 | `SEED_USER_B_EMAIL`, `SEED_USER_B_PASSWORD` | Second seeded account, which is what makes tenant isolation demonstrable |
 
-There is deliberately no session secret: the session token is 256 bits of random, stored only as a
-SHA-256 hash, so nothing is signed and no key is needed. CI additionally holds a Neon API key, used
+Vercel Queues needs no credential: it authenticates through the project's OIDC token, which Vercel
+populates automatically. There is deliberately no session secret either — the session token is 256
+bits of random, stored only as a SHA-256 hash, so nothing is signed and no key is needed. CI additionally holds a Neon API key, used
 to create and drop a branch database per test run; the application never sees it.
 
 ## Signing in
