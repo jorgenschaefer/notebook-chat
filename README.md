@@ -2,7 +2,7 @@
 
 A grounded notebook chat: create a notebook, add PDF and pasted-text sources, ask questions, and
 get answers grounded in those sources, each carrying citations that point back at the source and
-— for PDFs — the page. Answers arrive complete rather than streamed; the reasoning is under
+— for PDFs — the page the cited passage begins on. Answers arrive complete rather than streamed; the reasoning is under
 "Known limitations".
 
 See `docs/notebooklm-mvp.md` for the specification and `ARCHITECTURE.md` for the deployment
@@ -116,9 +116,11 @@ Uploaded PDFs are kept in Vercel Blob. This is not a redundant second copy — i
 copy the application can read. Gemini's File Search API is write-only as far as content goes:
 `fileSearchStores.documents` exposes `get`, `list`, and `delete`, and a Document carries only
 `name`, `displayName`, `customMetadata`, `state`, `sizeBytes`, `mimeType`, and timestamps. There
-is no download method, no media endpoint, and no way to read back the extracted text. The
-underlying Files API is explicit about the same thing: files can be inspected but not downloaded,
-and they expire after 48 hours.
+is no download method, no media endpoint, and no way to read back the extracted text. The one
+method that looks like an exception, `downloadMedia`, takes a `mediaId` from an image annotation
+and returns image chunks rather than document text. The underlying Files API is explicit about the
+same thing: files can be inspected but not downloaded, and they expire after 48 hours. This was
+checked against the live API, not inferred from the documentation.
 
 So the Blob object is what the queue consumer reads — on the first delivery and on every
 automatic redelivery — and it is the only thing that could re-index a notebook if a store were
@@ -159,14 +161,22 @@ allowance. There is no retention policy, no per-account storage cap, and no glob
 on the Gemini API. With two known accounts this is a cost and capacity question rather than an
 abuse one; with open sign-up it would be the first thing to fix.
 
-**One File Search store per notebook may not scale.** The design gives every notebook its own
-store, which is what makes tenant isolation structural. Several secondary sources report a hard
-limit of 10 File Search stores per project; Google's own documentation does not mention one. If
-the limit is real, the ceiling is ten notebooks across all users, and the alternative — a shared
-store partitioned by `customMetadata` and queried with `metadataFilter` — has its own open bug
-report where filtered queries return no grounding at all. This needs verifying against the live
-API before it is relied on. Nothing caps how many notebooks an account may create, so nothing
-stops that ceiling being reached.
+**Nothing caps how many File Search stores an account can create.** The design gives every
+notebook its own store, which is what makes tenant isolation structural. Secondary sources widely
+report a hard limit of 10 stores per project, which would have put the ceiling at ten notebooks
+across all users; that was measured against the live API and is not real — 50 stores were created
+in one project without refusal, and the number 10 turns out to be the default page size of the
+list endpoint. Google documents no quota either way, so the absence of a limit is observed rather
+than guaranteed, and nothing in the product caps notebooks per account. Storage, not store count,
+is the ceiling that actually exists — see below.
+
+**A citation's page number locates the passage, not the sentence.** Gemini anchors the page to
+the start of the retrieved chunk, so where a chunk straddles a page boundary the citation reads
+one page earlier than the claim it supports — exact on a document's first and last page, commonly
+one early in between. The passage text shown in the citation panel is exact, which is what
+verifying a claim actually needs, and the page is presented as a locator rather than as a
+precise reference. The number is rendered as returned; "correcting" it would break the cases that
+were already right.
 
 **Answers are not streamed.** Chat buffers the complete response and shows a spinner. This makes
 the write atomic and removes the partial-persistence problem a torn stream creates, at the cost
@@ -186,6 +196,13 @@ path and the wrong shape.
 **Connection pooling is on the deployer.** Serverless functions against Postgres exhaust
 connections under load; this needs Neon's pooled connection string or the Prisma driver adapter.
 It is a configuration detail with no visible failure until it fails all at once.
+
+**Ingestion failures are opaque at the source.** Indexing can fail after the upload call has
+already returned success, and a failed document carries no message, code, or reason — only a
+`STATE_FAILED` state discovered by polling. Every failure reason a user sees is therefore composed
+by this application from the step the consumer was on, not reported by Gemini. This was observed
+during a sustained transient failure on the PDF ingestion path, which is the case the queue's
+automatic retry exists to absorb.
 
 **No observability.** No structured logging, no request correlation ids, no error tracking, no
 metrics. Ingestion failures are visible to the user who caused them and to nobody else.
