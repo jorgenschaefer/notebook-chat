@@ -90,11 +90,11 @@ per notebook, and the API key is the only credential involved.
    The project is created before the application exists, so Vercel detects no framework and
    leaves the preset empty. An empty preset makes it look for functions in a top-level `api/`
    directory and ignore App Router route handlers entirely, which breaks the queue consumer's
-   trigger. `vercel.json` pins `"framework": "nextjs"` so the setting lives in the repository
-   rather than depending on what the dashboard happened to detect on a day the repo was empty.
-2. **Nothing to switch off here.** Automatic production deploys are disabled in `vercel.json`
-   rather than in the dashboard — there is no setting for it under **Settings → Git**, which only
-   covers the Git connection, LFS and deploy hooks. Ticket 01 writes it:
+   trigger. `vercel.json` pins `"framework": "nextjs"`, so the setting lives in the repository
+   rather than depending on detection.
+2. **Automatic production deploys are disabled in `vercel.json`**, not in the dashboard — there is
+   no setting for it under **Settings → Git**, which covers only the Git connection, LFS and
+   deploy hooks:
 
    ```json
    { "git": { "deploymentEnabled": { "main": false } } }
@@ -155,8 +155,8 @@ per notebook, and the API key is the only credential involved.
 
    Two consequences follow, and both are deliberate. The pipeline cannot read production values,
    so it keeps its own copy of the one credential it needs — `DIRECT_DATABASE_URL`, as a GitHub
-   secret, written by the same script in the same run. And `vercel env pull` no longer bootstraps
-   a local environment, so `.env` is maintained by hand; see **Local development** below.
+   secret. And `vercel env pull` does not bootstrap a local environment, so `.env` is maintained
+   by hand; see **Local development** below.
 
 ### 4b. Blob storage
 
@@ -257,7 +257,7 @@ where `.env.production.seed` is a throwaway file you write by hand from `.env`'s
 production** lines plus the four `SEED_USER_*` values, and delete afterwards. It is four lines and
 one command, and it is deliberately not automated.
 
-**`vercel env pull` cannot supply these any more.** Production credentials are stored write-only,
+**`vercel env pull` cannot supply these.** Production credentials are stored write-only,
 so the pull writes the literal `[SENSITIVE]` in place of every value — seeding from it would fail
 on a connection string that is not one. `.env` is the only readable copy of these values that
 exists anywhere, which is also why it belongs in a password manager.
@@ -287,18 +287,18 @@ vercel env pull      # writes .env.local with every variable, including OIDC tok
 `.env` and `.env.local` are both gitignored. `vercel env pull` is what makes the Blob and Queues
 SDKs work locally — without the OIDC tokens they cannot authenticate off-platform.
 
-**It no longer brings credentials down with them.** They are stored write-only, so the pull writes
-the OIDC tokens and leaves the rest empty. `.env` is therefore maintained by hand, and it is the
-only readable copy of these values that exists — so it is the file to edit when a credential
-changes, followed by re-adding it to Vercel and, for `DIRECT_DATABASE_URL`, to GitHub.
+**It does not bring credentials down with them.** They are stored write-only, so the pull writes
+the OIDC tokens and the literal `[SENSITIVE]` in place of every credential. `.env` is maintained by
+hand and is the only readable copy of these values that exists — so it is the file to edit when a
+credential changes, followed by re-adding it to Vercel and, for `DIRECT_DATABASE_URL`, to GitHub.
 
-**Point the local database at a development branch, and re-point it after every pull.** Next.js
-auto-loads `.env.local` ahead of `.env`, so a `vercel env pull` leaves `DATABASE_URL` and
-`DIRECT_DATABASE_URL` aimed at **production** — meaning `next dev` writes to the database a
-reviewer is looking at, and a stray `prisma migrate` reshapes it. That has already happened once
-here: an empty `_prisma_migrations` table was created on production before anyone noticed.
+**Delete the credential lines the pull writes into `.env.local`.** Next.js loads `.env.local` ahead
+of `.env`, so a `DATABASE_URL=[SENSITIVE]` there shadows the real one and the app fails on a
+connection string that is not one. Keep the OIDC tokens, drop the rest.
 
-Create a branch in the Neon console (or with the API) and put its pooled string in `DATABASE_URL`
+**Point the local database at a development branch.** `next dev` must not write to the database a
+reviewer is looking at, and a stray `prisma migrate` must not reshape it. Create a branch in the
+Neon console (or with the API) and put its pooled string in `DATABASE_URL`
 and its unpooled string in `DIRECT_DATABASE_URL`. Keeping the production pair commented out in
 `.env` makes them easy to find and impossible to load by accident. After any `vercel env pull`,
 either delete the two database lines from `.env.local` or override them there with the branch.
