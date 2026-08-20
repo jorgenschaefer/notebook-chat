@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { verifyPassword } from '@/lib/auth/passwordHash'
+import { getUserIdForSessionToken, issueSession } from '@/lib/auth/session'
 import { prisma } from '@/lib/db/prismaClient'
+import { runSeed } from './seedScript'
 
 const renamedEmailA = 'seed-a-renamed@example.invalid'
 const emailA = 'seed-a@example.invalid'
@@ -17,36 +17,6 @@ const seedEnvironment = {
   SEED_USER_B_PASSWORD: passwordB,
 }
 
-interface SeedRun {
-  exitCode: number
-  /** Everything the run wrote, on either stream. */
-  output: string
-  errorOutput: string
-}
-
-// The script is run the way an operator runs it, as its own process: refusing bad credentials
-// means exiting non-zero, and a function call has no exit code to assert on.
-async function runSeed(environment: Record<string, string | undefined>): Promise<SeedRun> {
-  const childEnvironment: NodeJS.ProcessEnv = { ...process.env }
-
-  for (const [name, value] of Object.entries(environment)) {
-    if (value === undefined) delete childEnvironment[name]
-    else childEnvironment[name] = value
-  }
-
-  try {
-    const { stdout, stderr } = await promisify(execFile)(
-      process.execPath,
-      ['--import', 'tsx', 'prisma/seed.ts'],
-      { env: childEnvironment },
-    )
-    return { exitCode: 0, output: stdout + stderr, errorOutput: stderr }
-  } catch (failure) {
-    const { code, stdout, stderr } = failure as { code: number; stdout: string; stderr: string }
-    return { exitCode: code, output: stdout + stderr, errorOutput: stderr }
-  }
-}
-
 async function seededUser(email: string) {
   const account = await prisma.user.findUnique({ where: { email } })
 
@@ -55,10 +25,9 @@ async function seededUser(email: string) {
   return account
 }
 
+/** The token of a session opened for that account, as signing in would leave behind. */
 async function openSession(email: string): Promise<string> {
-  const { id } = await prisma.session.create({ data: { userId: (await seededUser(email)).id } })
-
-  return id
+  return issueSession((await seededUser(email)).id)
 }
 
 async function deleteSeededUsers(): Promise<void> {
@@ -106,8 +75,8 @@ describe('the seed script', () => {
 
   it('resets a changed password and deletes the sessions of that account alone', async () => {
     await runSeed(seedEnvironment)
-    const sessionA = await openSession(emailA)
-    const sessionB = await openSession(emailB)
+    const tokenA = await openSession(emailA)
+    const tokenB = await openSession(emailB)
     const accountsBefore = await prisma.user.count()
 
     const run = await runSeed({ ...seedEnvironment, SEED_USER_A_PASSWORD: 'a replacement password' })
@@ -115,8 +84,8 @@ describe('the seed script', () => {
     expect(run.exitCode, run.output).toBe(0)
     expect(await verifyPassword((await seededUser(emailA)).passwordHash, 'a replacement password'))
       .toBe(true)
-    expect(await prisma.session.findUnique({ where: { id: sessionA } })).toBeNull()
-    expect(await prisma.session.findUnique({ where: { id: sessionB } })).not.toBeNull()
+    expect(await getUserIdForSessionToken(tokenA)).toBeNull()
+    expect(await getUserIdForSessionToken(tokenB)).not.toBeNull()
     expect(await prisma.user.count()).toBe(accountsBefore)
     expect(run.output).toContain(`${emailA}: password reset`)
     expect(run.output).toContain(`${emailB}: unchanged`)
@@ -124,7 +93,7 @@ describe('the seed script', () => {
 
   it('run again with the same passwords leaves the same two accounts signed in', async () => {
     await runSeed(seedEnvironment)
-    const sessionA = await openSession(emailA)
+    const tokenA = await openSession(emailA)
     const accountsBefore = await prisma.user.count()
 
     const run = await runSeed(seedEnvironment)
@@ -133,7 +102,7 @@ describe('the seed script', () => {
     expect(await prisma.user.count()).toBe(accountsBefore)
     expect(await verifyPassword((await seededUser(emailA)).passwordHash, passwordA)).toBe(true)
     expect(await verifyPassword((await seededUser(emailB)).passwordHash, passwordB)).toBe(true)
-    expect(await prisma.session.findUnique({ where: { id: sessionA } })).not.toBeNull()
+    expect(await getUserIdForSessionToken(tokenA)).not.toBeNull()
     expect(run.output).toContain(`${emailA}: unchanged`)
     expect(run.output).toContain(`${emailB}: unchanged`)
   })

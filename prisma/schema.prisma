@@ -18,8 +18,23 @@ model User {
 model Session {
   id        String   @id @default(cuid(2))
   userId    String
+  tokenHash String   @unique
   createdAt DateTime @default(now())
+  expiresAt DateTime
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+/// One fixed window of one rate-limited subject: the attempts counted against a submitted
+/// email, a client address, or a user id since that window opened. The subject is a string
+/// rather than a reference to a User because the sign-in limits count attempts made against
+/// emails that may have no account at all.
+model RateLimitCounter {
+  scope       String
+  subject     String
+  windowStart DateTime
+  attempts    Int      @default(0)
+
+  @@id([scope, subject, windowStart])
 }

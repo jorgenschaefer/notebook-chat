@@ -2,10 +2,10 @@ import { hashPassword, verifyPassword } from '@/lib/auth/passwordHash'
 import type { SeedCredential } from '@/lib/users/seedCredentials'
 import {
   createUser,
-  getUserByEmail,
   getUserEmailsOtherThan,
   resetUserPasswordAndDeleteSessions,
-} from '@/lib/users/userStore'
+} from '@/lib/users/seedUserStore'
+import { getUserByEmail } from '@/lib/users/userStore'
 
 export type SeedOutcome = 'created' | 'password reset' | 'unchanged'
 

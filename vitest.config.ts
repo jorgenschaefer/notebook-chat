@@ -20,6 +20,9 @@ export default defineConfig({
         test: {
           name: 'integration',
           environment: 'node',
+          // One database stands behind every file here, and several of them count rows and seed
+          // accounts, so two files running at once would read each other's work as their own.
+          fileParallelism: false,
           include: ['tests/integration/**/*.test.ts'],
           exclude: excludedFromEveryLayer,
         },

@@ -277,6 +277,12 @@ the existing sessions of any account whose password changed.
 There is no sign-up route, by design. The deployed URL is public, and a registration form there
 would be an open door in front of a paid model API.
 
+Then check it where it counts: open the deployed URL, sign in as each of the two accounts, and
+sign out again. Type each email exactly as you set it, capitalisation included: an address is
+matched as stored, and a mistyped one is refused in the same words a wrong password is. Nothing in CI can do this for you — CI seeds a throwaway database and never
+touches production — so a seed run that reported success against a database the deployment does
+not read would look exactly like a seed run that worked.
+
 **The credentials are not committed to this repository.** They are supplied separately,
 alongside the repository link and the deployed URL.
 
