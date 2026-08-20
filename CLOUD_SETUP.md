@@ -124,14 +124,29 @@ per notebook, and the API key is the only credential involved.
    There is deliberately no `SESSION_SECRET`. The session token is 256 bits of random stored as a
    SHA-256 hash, so nothing is signed and there is no key to manage.
 
-   **Do not enter these by hand.** `scripts/publishCredentials.ts` publishes them from `.env`,
-   which keeps Vercel and the pipeline reading the same values and catches the mistakes that hand
-   entry makes — an empty paste, or a seed password under the twelve characters US-1.3 requires:
+   Add them from `.env`. Each command prompts for the value, so nothing reaches a command line or
+   your shell history. `--force` overwrites in place, so production is never briefly missing one:
 
    ```bash
-   node scripts/publishCredentials.ts            # says what it would do
-   node scripts/publishCredentials.ts --apply    # does it
+   # credentials — write-only
+   for V in DATABASE_URL DIRECT_DATABASE_URL GEMINI_API_KEY BLOB_READ_WRITE_TOKEN \
+            SEED_USER_A_EMAIL SEED_USER_A_PASSWORD SEED_USER_B_EMAIL SEED_USER_B_PASSWORD; do
+     vercel env add "$V" production --sensitive --force
+   done
+
+   # configuration — readable, so "which model is deployed?" stays answerable
+   vercel env add GEMINI_CHAT_MODEL production --no-sensitive --force
+
+   # the pipeline's own copy, because it cannot read the one above
+   gh secret set DIRECT_DATABASE_URL
    ```
+
+   For the two database URLs take the **commented production** line from `.env`, not the live
+   development one. Check the lengths before and after: an empty paste leaves a key with no value,
+   and a seed password under the twelve characters US-1.3 requires means the seed creates nothing —
+   both bite much later than they are made.
+
+   `NEON_API_KEY` and `NEON_PROJECT_ID` belong only in GitHub; the application never reads them.
 
    **Credentials go in as `sensitive`, which is write-only.** The value is injected at build and
    at runtime, and nothing reads it back out — not the dashboard, not `vercel env ls`, not
@@ -208,8 +223,8 @@ integration in step 2 may have added the first already):
   inside it. Copy the value straight into the secret rather than through an editor; a truncated
   paste fails as `Could not retrieve Project Settings`, which reads like a permissions problem
 - `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` — both appear in `.vercel/project.json` after `vercel link`
-- `DIRECT_DATABASE_URL` — set by `scripts/publishCredentials.ts`, not by hand. The pipeline
-  migrates production with it, and cannot read it from Vercel because it is stored write-only
+- `DIRECT_DATABASE_URL` — the pipeline migrates production with it, and cannot read Vercel's copy
+  because that one is stored write-only. Take the commented production line from `.env`
 
 CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
 to create a database branch per run, exports its connection string as `DATABASE_URL` for the
@@ -274,8 +289,8 @@ SDKs work locally — without the OIDC tokens they cannot authenticate off-platf
 
 **It no longer brings credentials down with them.** They are stored write-only, so the pull writes
 the OIDC tokens and leaves the rest empty. `.env` is therefore maintained by hand, and it is the
-source `scripts/publishCredentials.ts` publishes from — so it is the file to edit when a credential
-changes, followed by a `--apply` run to push it.
+only readable copy of these values that exists — so it is the file to edit when a credential
+changes, followed by re-adding it to Vercel and, for `DIRECT_DATABASE_URL`, to GitHub.
 
 **Point the local database at a development branch, and re-point it after every pull.** Next.js
 auto-loads `.env.local` ahead of `.env`, so a `vercel env pull` leaves `DATABASE_URL` and
@@ -335,7 +350,7 @@ pipeline's last step has run.
 
 ## Before you call it set up
 
-- [ ] `node scripts/publishCredentials.ts` reports every credential at a sensible length, from the production line where there is one
+- [ ] Every credential's value is a sensible length, and the two database URLs came from `.env`'s commented production lines
 - [ ] Every credential reads `sensitive` in Vercel; `GEMINI_CHAT_MODEL` does not, because it is configuration
 - [ ] `NEON_API_KEY` and `NEON_PROJECT_ID` are GitHub secrets **only** — the application never sees them, so they do not belong in Vercel
 - [ ] `vercel.json` carries `git.deploymentEnabled.main = false`; the Actions workflow is what deploys
