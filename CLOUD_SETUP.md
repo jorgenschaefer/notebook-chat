@@ -26,8 +26,8 @@ scope, rate limits are Postgres counter rows, and Queues is part of Vercel.
 1. **GitHub first** — Vercel deploys from the repository, so it has to exist before the project.
 2. **Neon and Google AI Studio next** — they produce values the Vercel project needs at creation.
 3. **Vercel after those** — the project, then Blob, then the Queues trigger.
-4. **GitHub Actions last** — it needs a Neon API key, and it is easiest to add the Vercel
-   deployment protection once there is a deployment.
+4. **GitHub Actions last** — it needs the Neon API key from step 2 and the Vercel token from
+   step 4, and it is what performs the first deployment.
 
 The one thing you cannot reorder: **the Blob store's access mode is fixed at creation and cannot
 be changed afterwards.** Create it private. A public store would put every uploaded PDF outside
@@ -86,10 +86,10 @@ per notebook, and the API key is the only credential involved.
 
 1. Sign up at [vercel.com](https://vercel.com) and **Add New → Project**, importing the GitHub
    repository.
-1. **Turn off automatic production deploys** under **Settings → Git**. The Git integration deploys
+2. **Turn off automatic production deploys** under **Settings → Git**. The Git integration deploys
    on push without waiting for a check, which would race the test suite; CI deploys instead, only
    after the suite is green. Leave preview deploys on if you want them.
-2. Add the environment variables under **Settings → Environment Variables**, for Production,
+3. Add the environment variables under **Settings → Environment Variables**, for Production,
    Preview and Development:
 
    - `DATABASE_URL` — the pooled string from step 2
@@ -174,8 +174,10 @@ integration in step 2 may have added the first already):
 
 CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
 to create a database branch per run, exports its connection string as `DATABASE_URL` for the
-test job, and deletes the branch afterwards. Only if the suite passes does the workflow go on to
-build and deploy — that ordering is the whole reason automatic deploys are off. Tests therefore run against a clean, correctly
+test job, and deletes the branch afterwards. The order is fixed: **build, then test, then deploy,
+then migrate production.** The build comes first because C-4's test greps the production bundle,
+so the artefact has to exist before the suite runs; the deploy ships that same output only if the
+suite is green, which is the whole reason automatic deploys are off. Tests therefore run against a clean, correctly
 migrated database every time, without a shared test database to pollute or a Docker service to
 start.
 
@@ -218,7 +220,7 @@ everything else.
 | Variable | Set by | Where |
 | --- | --- | --- |
 | `DATABASE_URL` | You, from Neon (pooled) | Vercel env |
-| `DIRECT_DATABASE_URL` | You, from Neon (unpooled) | Vercel env, migrations only |
+| `DIRECT_DATABASE_URL` | You, from Neon (unpooled) | Vercel env; CI reads it via `vercel pull` |
 | `GEMINI_API_KEY` | You, from AI Studio | Vercel env |
 | `GEMINI_CHAT_MODEL` | You | Vercel env |
 | `BLOB_READ_WRITE_TOKEN` | Created with the Blob store | Vercel env |

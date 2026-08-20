@@ -40,6 +40,7 @@ below is server-side — no value is prefixed `NEXT_PUBLIC_`, and none reaches t
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Neon Postgres. Use the pooled connection string — see the limitation below |
+| `DIRECT_DATABASE_URL` | Neon Postgres, unpooled. Used only by Prisma Migrate, which cannot run through a transaction pooler |
 | `GEMINI_API_KEY` | Google AI Studio, for generation and File Search |
 | `GEMINI_CHAT_MODEL` | Chat model id, e.g. `gemini-3.6-flash`. Configurable because model ids go stale |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob, private store, read-write |
@@ -48,8 +49,9 @@ below is server-side — no value is prefixed `NEXT_PUBLIC_`, and none reaches t
 
 Vercel Queues needs no credential: it authenticates through the project's OIDC token, which Vercel
 populates automatically. There is deliberately no session secret either — the session token is 256
-bits of random, stored only as a SHA-256 hash, so nothing is signed and no key is needed. CI additionally holds a Neon API key, used
-to create and drop a branch database per test run; the application never sees it.
+bits of random, stored only as a SHA-256 hash, so nothing is signed and no key is needed. CI additionally holds a Neon API key, used to create and drop a branch database per test run, and
+a Vercel token with the org and project ids, used to build and deploy once the suite is green. The
+application never sees any of them.
 
 ## Signing in
 

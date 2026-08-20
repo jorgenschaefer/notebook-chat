@@ -3,7 +3,7 @@ id: 07
 status: todo
 depends_on: [05]
 spec: ../notebooklm-mvp.md
-spec_hash: 2055395002a9
+spec_hash: 485859677578
 ---
 
 # Let a user upload a PDF to a notebook
@@ -30,7 +30,7 @@ spec_hash: 2055395002a9
 
 ## Provides
 - **The upload handshake, which is two calls and not one.** `@vercel/blob/client`'s `upload()` takes the pathname as a *client* argument and `onBeforeGenerateToken` cannot rewrite it, so the pathname cannot be derived from a row that does not exist yet. The sequence is:
-  1. **Create-source route** - authorises, enforces the per-notebook cap and the daily limit, validates the declared filename, size and content type, creates the `PENDING` row with `title` set to the filename, and returns its id and nothing else. The filename is user input like any other: validate and bound it, and never let it reach a pathname, which is derived from the id alone.
+  1. **Create-source route** - authorises, enforces the per-notebook cap and the daily limit, validates the declared filename, size and content type, creates the `PENDING` row with `title` set to the filename, and returns its id and nothing else. The filename is user input like any other: bound it to the same 120 characters a notebook title gets and **refuse** anything longer rather than truncating it, and never let it reach a pathname, which is derived from the id alone - so a separator or a traversal sequence in it is inert stored text.
   2. **The browser** derives `sources/{sourceId}.pdf` from that id and calls `upload()` against the token route.
   3. **Token route** (`handleUpload`) - re-derives the pathname from the row it finds, refuses if the client's pathname does not match a `PENDING` PDF source owned by this user, and mints a token scoped to that pathname.
   4. **Notify route, called by the browser** once `upload()` resolves - reads the stored object's leading bytes and either publishes the ingestion message or deletes the object and marks the source `FAILED`. It is an authenticated, owner-scoped route like any other.
