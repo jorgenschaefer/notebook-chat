@@ -250,12 +250,15 @@ Gemini and Blob are stubbed at their client boundary in tests, so CI needs neith
 Once the first deploy is live:
 
 ```bash
-node --env-file=.env.production.seed prisma/seed.ts   # creates the two accounts
+node --env-file=.env.production.seed --import tsx prisma/seed.ts   # creates the two accounts
 ```
 
 where `.env.production.seed` is a throwaway file you write by hand from `.env`'s **commented
-production** lines plus the four `SEED_USER_*` values, and delete afterwards. It is four lines and
-one command, and it is deliberately not automated.
+production** lines plus the four `SEED_USER_*` values, and delete afterwards. Run it from a shell
+that has none of those variables set: `--env-file` fills in what the environment is missing and
+never overrides what it already has, so a `DATABASE_URL` left over from another command wins over
+the file and seeds the wrong database. It is four lines and one command, and it is deliberately
+not automated.
 
 **`vercel env pull` cannot supply these.** Production credentials are stored write-only,
 so the pull writes the literal `[SENSITIVE]` in place of every value — seeding from it would fail
