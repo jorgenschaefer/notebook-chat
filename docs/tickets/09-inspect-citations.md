@@ -3,7 +3,7 @@ id: 09
 status: todo
 depends_on: [08]
 spec: ../notebooklm-mvp.md
-spec_hash: 485859677578
+spec_hash: 2925f3917363
 ---
 
 # Let a user inspect the citations on an answer

@@ -3,7 +3,7 @@ id: 03
 status: todo
 depends_on: [02]
 spec: ../notebooklm-mvp.md
-spec_hash: 485859677578
+spec_hash: 2925f3917363
 ---
 
 # Let a user sign in and out

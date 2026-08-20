@@ -3,7 +3,7 @@ id: 13
 status: todo
 depends_on: [12]
 spec: ../notebooklm-mvp.md
-spec_hash: 485859677578
+spec_hash: 2925f3917363
 ---
 
 # Give a reviewer the architecture and setup documents

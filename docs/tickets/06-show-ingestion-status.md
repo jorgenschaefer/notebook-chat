@@ -3,7 +3,7 @@ id: 06
 status: todo
 depends_on: [05]
 spec: ../notebooklm-mvp.md
-spec_hash: 485859677578
+spec_hash: 2925f3917363
 ---
 
 # Show a source's ingestion status as it changes

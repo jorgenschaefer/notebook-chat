@@ -3,7 +3,7 @@ id: 04
 status: todo
 depends_on: [03]
 spec: ../notebooklm-mvp.md
-spec_hash: 485859677578
+spec_hash: 2925f3917363
 ---
 
 # Let a user create and browse their notebooks

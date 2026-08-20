@@ -3,7 +3,7 @@ id: 01
 status: todo
 depends_on: []
 spec: ../notebooklm-mvp.md
-spec_hash: 485859677578
+spec_hash: 2925f3917363
 ---
 
 # Deploy an empty application from main with its tests gating the deploy
@@ -15,7 +15,6 @@ spec_hash: 485859677578
 
 ## Preconditions
 - The cloud accounts described in `CLOUD_SETUP.md` already exist and are wired: the GitHub repository, the Neon project and its API key, the Gemini key, the Vercel project, a **private** Blob store connected to it, and the five repository secrets. None of this can be created from code. If any is missing, halt `blocked` rather than working around it.
-- **Vercel's automatic production deploys are turned off** in the project settings. This is a dashboard action, not code, and it is what makes US-0.1 true: with it still on, a push deploys immediately however the workflow is written. Discharge it by observing that a push to `main` produces exactly one production deployment and that its source is the workflow.
 
 ## Touches
 - Nothing. The repository holds only documentation.
@@ -28,6 +27,7 @@ spec_hash: 485859677578
 - **A GitHub Actions workflow that builds, tests, deploys, then migrates, in that order**: `vercel pull` and `vercel build --prod` first, so the production bundle exists; then create a Neon branch, migrate it, run the suite against it (C-4's grep reads that already-built bundle rather than building its own), and drop the branch; then, *only on a green suite*, `vercel deploy --prebuilt --prod`; then `prisma migrate deploy` against production.
   **Migrations are a workflow step, not a build command.** The usual Vercel placement — `prisma migrate deploy && next build` — reshapes production before the suite has run, which under this ordering means a red build has already changed the schema. They also run over `DIRECT_DATABASE_URL`, because Prisma Migrate cannot use a transaction pooler. Against the test branch that string comes from the branch action, which emits pooled and unpooled; against production it comes from the `vercel pull` the workflow already ran for the build, which writes the project's environment to `.vercel/.env.production.local`. Do not add a sixth repository secret for a value that is already there.
   Migrating after the deploy leaves a brief window where new code is live against the old schema. That is a deliberate trade at two seeded accounts, not an oversight; it is the reason the spec names the ordering rather than leaving it to the build command. Building before testing is deliberate - it is what lets C-4 assert against the artefact that actually ships, and it costs nothing because the same build is the one deployed.
+- **`git.deploymentEnabled: { main: false }` in `vercel.json`**, which is what makes US-0.1 true: with automatic deploys on, a push deploys immediately however the workflow is written. It is a config property, not a dashboard action, so this ticket owns it. Discharge it by observing that a push to `main` produces exactly one production deployment and that its source is the workflow.
 - A proven queue publish-and-consume path on a **`smoke` topic**, kept deliberately separate from the `ingest-source` topic ticket 05 owns: `@vercel/queue`, a publisher at `app/api/smoke/publish/route.ts`, and a consumer at `app/api/queues/smoke/route.ts` declared through a `queue/v2beta` trigger in `vercel.json`.
   **All of it is temporary.** Ticket 05 deletes both routes and the trigger entry. Ticket 03's route-table test exempts the publisher by name until then, because it is unauthenticated and would otherwise fail that test the moment it is written.
 - A test that greps the production client bundle for every secret env var name and asserts no match, which keeps holding as later tickets add code.

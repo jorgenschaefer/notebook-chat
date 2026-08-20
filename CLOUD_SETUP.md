@@ -86,9 +86,18 @@ per notebook, and the API key is the only credential involved.
 
 1. Sign up at [vercel.com](https://vercel.com) and **Add New → Project**, importing the GitHub
    repository.
-2. **Turn off automatic production deploys** under **Settings → Git**. The Git integration deploys
-   on push without waiting for a check, which would race the test suite; CI deploys instead, only
-   after the suite is green. Leave preview deploys on if you want them.
+2. **Nothing to switch off here.** Automatic production deploys are disabled in `vercel.json`
+   rather than in the dashboard — there is no setting for it under **Settings → Git**, which only
+   covers the Git connection, LFS and deploy hooks. Ticket 01 writes it:
+
+   ```json
+   { "git": { "deploymentEnabled": { "main": false } } }
+   ```
+
+   Until that lands, a push to `main` may start a build that fails for want of an application.
+   That is noise, not a problem. Preview deploys on other branches keep working, and the explicit
+   `vercel deploy --prebuilt --prod` CI runs is unaffected — the property governs deploys
+   triggered by commits.
 3. Add the environment variables under **Settings → Environment Variables**, for Production,
    Preview and Development:
 
@@ -237,7 +246,7 @@ everything else.
 
 ## Before you call it set up
 
-- [ ] Automatic production deploys are **off**; the Actions workflow is what deploys
+- [ ] `vercel.json` carries `git.deploymentEnabled.main = false`; the Actions workflow is what deploys
 - [ ] A push to `main` deploys only after a green suite, and a failing test blocks it
 - [ ] The deployed URL loads
 - [ ] Both seeded accounts can sign in
