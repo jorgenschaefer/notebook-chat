@@ -124,6 +124,27 @@ per notebook, and the API key is the only credential involved.
    There is deliberately no `SESSION_SECRET`. The session token is 256 bits of random stored as a
    SHA-256 hash, so nothing is signed and there is no key to manage.
 
+   **Do not mark any of these Sensitive.** Vercel's `sensitive` type is write-only: `vercel pull`
+   creates the environment file but cannot put values in it. Two things then break with no obvious
+   connection to the setting — the pipeline migrates production using the `DIRECT_DATABASE_URL`
+   that `vercel pull` returns, and C-4's test greps the shipped bundle for the real credential
+   *values* rather than only their names. Local development loses `vercel env pull` too. Plain
+   variables are still encrypted at rest; project-scoped tokens are what bound who can read them.
+
+   **Then check the values took.** An empty paste leaves a key with no value, and nothing surfaces
+   it until the feature that needs it is built. From a scratch directory:
+
+   ```bash
+   VERCEL_ORG_ID=<org> VERCEL_PROJECT_ID=<project> \
+     npx vercel pull --yes --environment=production
+   node -e "const{parseEnv}=require('node:util'),fs=require('fs');\
+     const d=parseEnv(fs.readFileSync('.vercel/.env.production.local','utf8'));\
+     for(const k of Object.keys(d))console.log(k,(d[k]??'').length)"
+   ```
+
+   Every credential should be comfortably long. A zero means an empty value; a six means a seed
+   password the seed script will refuse, since US-1.3 requires twelve.
+
 ### 4b. Blob storage
 
 1. **Storage → Create Database → Blob.**
@@ -184,7 +205,10 @@ integration in step 2 may have added the first already):
 
 - `NEON_API_KEY`
 - `NEON_PROJECT_ID`
-- `VERCEL_TOKEN` — **Account settings → Tokens** on Vercel
+- `VERCEL_TOKEN` — **Account settings → Tokens** on Vercel. The scope must reach the project,
+  which is owned by a *team*, so select that team in the Scope dropdown and then the project
+  inside it. Copy the value straight into the secret rather than through an editor; a truncated
+  paste fails as `Could not retrieve Project Settings`, which reads like a permissions problem
 - `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` — both appear in `.vercel/project.json` after `vercel link`
 
 CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
@@ -287,6 +311,8 @@ pipeline's last step has run.
 
 ## Before you call it set up
 
+- [ ] No environment variable is marked Sensitive, and `vercel pull` returns a non-empty value for every one
+- [ ] `NEON_API_KEY` and `NEON_PROJECT_ID` are GitHub secrets **only** — the application never sees them, so they do not belong in Vercel
 - [ ] `vercel.json` carries `git.deploymentEnabled.main = false`; the Actions workflow is what deploys
 - [ ] A push to `main` deploys only after a green suite, and a failing test blocks it
 - [ ] The deployed URL loads
