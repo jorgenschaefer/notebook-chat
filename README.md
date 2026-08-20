@@ -210,9 +210,12 @@ metrics. Ingestion failures are visible to the user who caused them and to nobod
 
 **No security headers.** No Content-Security-Policy or related response headers are configured.
 
-**Rejected uploads can orphan a Blob object.** Bytes reach Blob before the server validates the
-content type and magic number, so a client that lies about what it is uploading leaves an object
-with no source row pointing at it and nothing sweeping it up.
+**An abandoned upload leaves a source stuck in progress.** The source row is created before the
+upload token is minted, so every object in Blob storage has a row pointing at it from the moment
+it can exist -- no stored file ever sits outside the tenancy boundary the rest of the system
+enforces. The cost is the mirror image: a browser that requests a token and then goes away leaves
+a row in `PENDING` with no bytes behind it, and nothing sweeps it up. It is visible in the
+notebook and the user can delete it, which is the recovery path rather than a background job.
 
 **Prompt injection is mitigated, not solved.** Retrieved source content is delimited and the model
 is instructed to treat it as untrusted data. A document that carries instructions can still
