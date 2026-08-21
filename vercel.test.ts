@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { INGESTION_TOPIC } from '@/lib/ingestion/ingestionQueue'
 
 interface DeploymentConfig {
-  git?: { deploymentEnabled?: Record<string, boolean> }
+  git?: { deploymentEnabled?: boolean | Record<string, boolean> }
   functions?: Record<string, { experimentalTriggers?: { type: string; topic: string }[] }>
 }
 
@@ -16,8 +16,8 @@ const queueTriggers = Object.entries(deploymentConfig.functions ?? {}).flatMap(
 )
 
 describe('the deployment configuration', () => {
-  it('leaves no automatic production deploy, which would ship a commit before its tests ran', () => {
-    expect(deploymentConfig.git?.deploymentEnabled?.main).toBe(false)
+  it('leaves no automatic deploy on any branch, which would ship a commit before its tests ran', () => {
+    expect(deploymentConfig.git?.deploymentEnabled).toBe(false)
   })
 
   it('triggers every queue consumer on a route handler that answers POST', async () => {

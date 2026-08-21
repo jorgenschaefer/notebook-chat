@@ -92,20 +92,22 @@ per notebook, and the API key is the only credential involved.
    directory and ignore App Router route handlers entirely, which breaks the queue consumer's
    trigger. `vercel.json` pins `"framework": "nextjs"`, so the setting lives in the repository
    rather than depending on detection.
-2. **Automatic production deploys are disabled in `vercel.json`**, not in the dashboard — there is
+2. **Deploys from Git are disabled in `vercel.json`**, not in the dashboard — there is
    no setting for it under **Settings → Git**, which covers only the Git connection, LFS and
    deploy hooks:
 
    ```json
-   { "git": { "deploymentEnabled": { "main": false } } }
+   { "git": { "deploymentEnabled": false } }
    ```
 
-   Until that lands, a push to `main` may start a build that fails for want of an application.
-   That is noise, not a problem. Preview deploys on other branches keep working, and the explicit
-   `vercel deploy --prebuilt --prod` CI runs is unaffected — the property governs deploys
-   triggered by commits.
-3. Add the environment variables under **Settings → Environment Variables**, for Production,
-   Preview and Development:
+   Until that lands, a push may start a build that fails for want of an application. That is
+   noise, not a problem. The `false` is deliberately not `{ "main": false }`: a per-branch map
+   leaves every other branch deploying on push, so a feature branch still builds without waiting
+   for a check — and it builds in Preview, which holds none of the credentials below, so it fails
+   on the first module that wants one. The explicit `vercel deploy --prebuilt --prod` CI runs is
+   unaffected either way; the property governs deploys triggered by commits.
+3. Add the environment variables under **Settings → Environment Variables**, for Production only —
+   nothing builds in Preview now, and local development reads `.env` rather than the platform:
 
    - `DATABASE_URL` — the pooled string from step 2
    - `DIRECT_DATABASE_URL` — the **unpooled** string, same dashboard, host without `-pooler`. Prisma Migrate cannot run over a transaction pooler; the application never uses this one
@@ -363,7 +365,7 @@ pipeline's last step has run.
 - [ ] Every credential's value is a sensible length, and the two database URLs came from `.env`'s commented production lines
 - [ ] Every credential reads `sensitive` in Vercel; `GEMINI_CHAT_MODEL` does not, because it is configuration
 - [ ] `NEON_API_KEY` and `NEON_PROJECT_ID` are GitHub secrets **only** — the application never sees them, so they do not belong in Vercel
-- [ ] `vercel.json` carries `git.deploymentEnabled.main = false`; the Actions workflow is what deploys
+- [ ] `vercel.json` carries `git.deploymentEnabled = false`; the Actions workflow is what deploys
 - [ ] A push to `main` deploys only after a green suite, and a failing test blocks it
 - [ ] The deployed URL loads
 - [ ] Both seeded accounts can sign in
