@@ -6,10 +6,9 @@ import {
   getSourcesInNotebookOwnedBy,
   MAXIMUM_SOURCES_PER_NOTEBOOK,
 } from '@/lib/notebooks/notebookStore'
-import {
-  addPastedTextSourceToNotebook,
-  SOURCE_ADDITIONS_PER_DAY,
-} from '@/lib/sources/addPastedTextSourceToNotebook'
+import { addPastedTextSourceToNotebook } from '@/lib/sources/addPastedTextSourceToNotebook'
+import { SOURCE_ADDITIONS_PER_DAY } from '@/lib/sources/addSourceToNotebook'
+import { addUploadedPdfSourceToNotebook } from '@/lib/sources/addUploadedPdfSourceToNotebook'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 // The queue is the one thing here with no local half: publishing is what the source's own row
@@ -97,6 +96,47 @@ describe('a pasted-text source added to a notebook that is not the adder’s', (
     await addPastedText(owner, theirs.id, 'Aqueducts')
 
     expect(await additionsCountedAgainst(owner)).toBe(0)
+  })
+})
+
+describe('a PDF somebody is about to upload', () => {
+  const addPdf = (ownerId: string, toNotebook: string, filename = 'aqueducts.pdf') =>
+    addUploadedPdfSourceToNotebook(ownerId, toNotebook, filename)
+
+  it('is created in their notebook under its filename, waiting for the file itself', async () => {
+    const addition = await addPdf(owner, notebookId)
+
+    expect(addition).toMatchObject({ outcome: 'added' })
+    expect(await getSourcesInNotebookOwnedBy(owner, notebookId)).toMatchObject([
+      { title: 'aqueducts.pdf', kind: 'PDF', status: 'PENDING' },
+    ])
+  })
+
+  it('is not published for ingestion, because no byte of it has been stored yet', async () => {
+    await addPdf(owner, notebookId)
+
+    expect(publishSourceForIngestionStub).not.toHaveBeenCalled()
+  })
+
+  it('is refused on a notebook that is not theirs, and no row is created for it', async () => {
+    const anotherUser = await createTestAccount('another-user', testDomain)
+    const theirs = await createNotebookOwnedBy(anotherUser, 'Their notebook')
+
+    expect(await addPdf(owner, theirs.id)).toEqual({ outcome: 'noSuchNotebook' })
+    expect(await getSourcesInNotebookOwnedBy(anotherUser, theirs.id)).toEqual([])
+  })
+
+  it('is refused once the day’s allowance is spent, before any row is created', async () => {
+    await countAdditionsAgainst(owner, SOURCE_ADDITIONS_PER_DAY.attempts)
+
+    expect(await addPdf(owner, notebookId)).toMatchObject({ outcome: 'rateLimited' })
+    expect(await getSourcesInNotebookOwnedBy(owner, notebookId)).toEqual([])
+  })
+
+  it('counts against the same day’s allowance a pasted source does', async () => {
+    await addPdf(owner, notebookId)
+
+    expect(await additionsCountedAgainst(owner)).toBe(1)
   })
 })
 

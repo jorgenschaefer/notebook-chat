@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readStoredPdf } from '@/lib/blob/uploadedPdfStore'
 import {
   createFileSearchStore,
   deleteDocumentFromFileSearchStore,
@@ -20,8 +21,10 @@ import {
   getSourceToIngestOwnedBy,
   recordSourceIndexed,
 } from '@/lib/notebooks/notebookStore'
+import { blobPathnameForSource } from '@/lib/sources/uploadedPdfSource'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
+vi.mock('@/lib/blob/uploadedPdfStore', () => ({ readStoredPdf: vi.fn() }))
 vi.mock('@/lib/gemini/fileSearchStore', () => ({
   createFileSearchStore: vi.fn(),
   deleteFileSearchStore: vi.fn(),
@@ -175,6 +178,117 @@ describe('a pasted-text source the queue delivers', () => {
     await deliver().catch(() => undefined)
 
     expect(seenPartWay).toEqual(['INDEXING'])
+  })
+})
+
+describe('an uploaded PDF the queue delivers', () => {
+  let pdfSourceId = ''
+
+  const deliverThePdf = (delivered = 1) =>
+    ingestSource({ ownerId: owner, sourceId: pdfSourceId }, { deliveryCount: delivered })
+
+  const thePdfSource = () => getSourceToIngestOwnedBy(owner, pdfSourceId)
+
+  beforeEach(async () => {
+    const creation = await createSourceInNotebookOwnedBy(owner, notebookId, {
+      title: 'aqueducts.pdf',
+      kind: 'PDF',
+    })
+
+    if (!creation.created) throw new Error('the source could not be created')
+
+    pdfSourceId = creation.source.id
+    vi.mocked(readStoredPdf).mockResolvedValue(
+      new Blob(['%PDF-1.7 the arches'], { type: 'application/pdf' }),
+    )
+  })
+
+  it('is read from storage at the pathname its own id derives, and nowhere else', async () => {
+    await deliverThePdf()
+
+    expect(vi.mocked(readStoredPdf)).toHaveBeenCalledWith(blobPathnameForSource(pdfSourceId))
+  })
+
+  it('is uploaded into the store the notebook was given, as the PDF that was stored', async () => {
+    await deliverThePdf()
+
+    expect((await getNotebookOwnedBy(owner, notebookId))?.fileSearchStoreName).toBe(
+      storesEverCreated[0],
+    )
+    expect(everythingIndexed()).toMatchObject([
+      { text: '%PDF-1.7 the arches', contentType: 'application/pdf' },
+    ])
+  })
+
+  it('is uploaded under its own id, which is the only handle a citation will carry back', async () => {
+    await deliverThePdf()
+
+    expect(everythingIndexed()).toMatchObject([{ displayName: pdfSourceId }])
+  })
+
+  it('is ready to be questioned once the store reports it indexed, and not before', async () => {
+    await deliverThePdf()
+
+    expect(await thePdfSource()).toMatchObject({
+      status: 'READY',
+      geminiDocumentName: everythingIndexed()[0].name,
+    })
+  })
+
+  it('is not ready when the store reports it could not index the document', async () => {
+    indexingEndsWith = 'STATE_FAILED'
+
+    await deliverThePdf().catch(() => undefined)
+
+    expect(await thePdfSource()).toMatchObject({ status: 'INDEXING', geminiDocumentName: null })
+  })
+
+  it('is ready only once the store has stopped saying it is still reading the document', async () => {
+    const asTheStoreHasIt = vi.mocked(findDocumentsDisplayedAs).getMockImplementation()!
+    let timesTheDocumentWasSeen = 0
+
+    // Still being read the first time it is looked at, and done the next. The upload reports
+    // success long before any of this, so the document's own state is the only evidence there is.
+    vi.mocked(findDocumentsDisplayedAs).mockImplementation(async (storeName, displayName) => {
+      const found = await asTheStoreHasIt(storeName, displayName)
+
+      if (found.length) timesTheDocumentWasSeen += 1
+
+      return found.map((document) => ({
+        ...document,
+        state: timesTheDocumentWasSeen > 1 ? ('STATE_ACTIVE' as const) : ('STATE_PENDING' as const),
+      }))
+    })
+
+    await deliverThePdf()
+
+    expect(timesTheDocumentWasSeen).toBeGreaterThan(1)
+    expect(await thePdfSource()).toMatchObject({ status: 'READY' })
+  })
+
+  it('is thrown back at the queue when the file cannot be read from storage', async () => {
+    vi.mocked(readStoredPdf).mockRejectedValue(new Error('the store said no'))
+
+    await expect(deliverThePdf()).rejects.toThrow()
+    expect(vi.mocked(uploadDocumentToFileSearchStore)).not.toHaveBeenCalled()
+  })
+
+  it('costs the notebook no search index when the file cannot be read, since none was used', async () => {
+    vi.mocked(readStoredPdf).mockRejectedValue(new Error('the store said no'))
+
+    await deliverThePdf().catch(() => undefined)
+
+    expect(vi.mocked(createFileSearchStore)).not.toHaveBeenCalled()
+    expect((await getNotebookOwnedBy(owner, notebookId))?.fileSearchStoreName).toBeNull()
+  })
+
+  it('is failed once the deliveries are spent, naming the step it could not get past', async () => {
+    vi.mocked(readStoredPdf).mockResolvedValue(null)
+
+    await deliverThePdf(DELIVERIES_BEFORE_INGESTION_IS_ABANDONED)
+
+    expect(await thePdfSource()).toMatchObject({ status: 'FAILED' })
+    expect((await thePdfSource())?.errorMessage).toMatch(/read back|storage|uploaded file/i)
   })
 })
 

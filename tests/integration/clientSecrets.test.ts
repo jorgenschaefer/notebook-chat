@@ -18,6 +18,19 @@ const CREDENTIALS_THE_OPERATOR_SETS = [
 ]
 
 /**
+ * The two variables the Blob SDK names in code the browser runs. Its client-upload helper shares
+ * a module with the calls that authenticate from the environment, so the browser bundle carries
+ * the lookup - `readEnv('BLOB_READ_WRITE_TOKEN')` - on a branch a client upload never takes,
+ * because it always holds a minted token instead.
+ *
+ * What ships is therefore the name and never the value: a browser's `process.env` holds nothing
+ * to find, and nothing inlines one there, since only a `NEXT_PUBLIC_` variable is ever inlined
+ * into client code and this file asserts separately that no such variable exists. The check that
+ * matters for these two is the one over the value's own shape, below.
+ */
+const NAMED_BY_THE_BLOB_SDK = ['BLOB_READ_WRITE_TOKEN', 'VERCEL_OIDC_TOKEN']
+
+/**
  * Every environment variable the browser must never see, including the ones the platform fills in
  * and the seeded addresses, which are not secret in themselves but have no business being read
  * from the server's environment by anything the browser runs.
@@ -27,7 +40,13 @@ const CREDENTIAL_ENVIRONMENT_VARIABLES = [
   'VERCEL_OIDC_TOKEN',
   'SEED_USER_A_EMAIL',
   'SEED_USER_B_EMAIL',
-]
+].filter((variable) => !NAMED_BY_THE_BLOB_SDK.includes(variable))
+
+/** What a Blob read-write token is, whatever store it was issued for. */
+const A_BLOB_READ_WRITE_TOKEN = /vercel_blob_rw_[A-Za-z0-9_-]{8,}/
+
+/** What an OIDC token is: a signed JWT, whoever the platform issued it to. */
+const AN_OIDC_TOKEN = /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/
 
 /** What the deploy uploads, and the environment the build was handed beside it. */
 const DEPLOYMENT_OUTPUT = '.vercel/output/static'
@@ -124,6 +143,28 @@ describe('the production build output', () => {
 
   it.each(CREDENTIAL_ENVIRONMENT_VARIABLES)('does not name %s', (variable) => {
     expect(filesContaining(files, variable)).toEqual([])
+  })
+
+  it('still names something, so filtering the list above has not emptied it', () => {
+    expect(CREDENTIAL_ENVIRONMENT_VARIABLES.length).toBeGreaterThan(0)
+  })
+
+  // The names the list above no longer carries, checked by what they stand for instead.
+  it('carries no Blob read-write token, whatever names the Blob SDK mentions', () => {
+    expect(files.filter((file) => A_BLOB_READ_WRITE_TOKEN.test(readFileSync(file, 'latin1')))).toEqual([])
+  })
+
+  it('carries no OIDC token either, which is the other name the list no longer holds', () => {
+    expect(files.filter((file) => AN_OIDC_TOKEN.test(readFileSync(file, 'latin1')))).toEqual([])
+  })
+
+  it('would be caught carrying either, without which the two searches above prove nothing', () => {
+    expect(A_BLOB_READ_WRITE_TOKEN.test('vercel_blob_rw_A1b2C3d4E5f6_gHiJkLmNoPqRsTuV')).toBe(true)
+    expect(
+      AN_OIDC_TOKEN.test(
+        'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJvd25lci9wcm9qZWN0In0.c2lnbmF0dXJlLWhlcmU',
+      ),
+    ).toBe(true)
   })
 
   it.skipIf(!runningInPipeline)('was handed no credential value it could inline', () => {

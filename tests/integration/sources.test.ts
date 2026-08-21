@@ -6,6 +6,7 @@ import {
   getNotebookOwnedBy,
   getNotebooksOwnedBy,
   getSourceToIngestOwnedBy,
+  getSourceAwaitingItsUploadOwnedBy,
   getSourcesInNotebookOwnedBy,
   type ListedSource,
   MAXIMUM_SOURCES_PER_NOTEBOOK,
@@ -13,6 +14,7 @@ import {
   recordSourceIngestionFailed,
   startIngestingSource,
 } from '@/lib/notebooks/notebookStore'
+import { blobPathnameForSource } from '@/lib/sources/uploadedPdfSource'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 /** A domain of this file's own: the integration suite runs its files against one database. */
@@ -261,6 +263,53 @@ describe('a source on its way into the search index', () => {
     expect(await getSourcesInNotebookOwnedBy(owner, notebookId)).toMatchObject([
       { status: 'FAILED', errorMessage: 'We could not index this source.' },
     ])
+  })
+})
+
+describe('a PDF source waiting for the file it was created for', () => {
+  let source: ListedSource
+
+  const addPdf = async (toNotebook = notebookId, title = 'aqueducts.pdf') => {
+    const creation = await createSourceInNotebookOwnedBy(owner, toNotebook, { title, kind: 'PDF' })
+
+    if (!creation.created) throw new Error(`the source was refused: ${creation.refusal}`)
+
+    return creation.source
+  }
+
+  beforeEach(async () => {
+    source = await addPdf()
+  })
+
+  it('is stored at a pathname derived from its own id, which the row carries', async () => {
+    expect(await getSourceAwaitingItsUploadOwnedBy(owner, source.id)).toEqual({
+      id: source.id,
+      blobPathname: blobPathnameForSource(source.id),
+    })
+  })
+
+  it('is not waiting for one any more once the queue has picked it up', async () => {
+    await startIngestingSource(owner, source.id)
+
+    expect(await getSourceAwaitingItsUploadOwnedBy(owner, source.id)).toBeNull()
+  })
+
+  it('is not a pasted-text source, which has no file coming and no pathname to store one at', async () => {
+    const pasted = await addPastedText(owner, notebookId, 'Aqueduct maintenance')
+
+    expect(await getSourceAwaitingItsUploadOwnedBy(owner, pasted.id)).toBeNull()
+  })
+
+  it('is not there for anybody but its owner, however well they know its id', async () => {
+    expect(await getSourceAwaitingItsUploadOwnedBy(anotherUser, source.id)).toBeNull()
+  })
+
+  it('is ingested from the object stored under it, which the consumer is told where to find', async () => {
+    expect(await getSourceToIngestOwnedBy(owner, source.id)).toMatchObject({
+      kind: 'PDF',
+      textBody: null,
+      blobPathname: blobPathnameForSource(source.id),
+    })
   })
 })
 

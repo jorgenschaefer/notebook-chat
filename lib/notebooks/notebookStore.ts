@@ -6,6 +6,7 @@
  * guarantee is worth having only while there is one place to forget it.
  */
 import { prisma } from '@/lib/db/prismaClient'
+import { blobPathnameForSource } from '@/lib/sources/uploadedPdfSource'
 
 export interface Notebook {
   id: string
@@ -119,6 +120,7 @@ export interface SourceToIngest {
   kind: SourceKind
   status: SourceStatus
   textBody: string | null
+  blobPathname: string | null
   geminiDocumentName: string | null
   errorMessage: string | null
   notebook: { id: string; fileSearchStoreName: string | null }
@@ -161,7 +163,21 @@ export async function createSourceInNotebookOwnedBy(
       select: listedSourceColumns,
     })
 
-    return { created: true, source }
+    if (draft.kind !== 'PDF') {
+      return { created: true, source }
+    }
+
+    // Written here rather than by whoever asked for the source, and in the same transaction that
+    // created the row: the pathname is derived from the row's own id, which does not exist until
+    // the row does, and a PDF source without one is a source no file could ever be uploaded to.
+    return {
+      created: true,
+      source: await transaction.source.update({
+        where: { id: source.id },
+        data: { blobPathname: blobPathnameForSource(source.id) },
+        select: listedSourceColumns,
+      }),
+    }
   })
 }
 
@@ -203,6 +219,7 @@ export async function getSourceToIngestOwnedBy(
       kind: true,
       status: true,
       textBody: true,
+      blobPathname: true,
       geminiDocumentName: true,
       errorMessage: true,
       notebook: { select: { id: true, fileSearchStoreName: true } },
@@ -286,4 +303,39 @@ async function updateSourceOwnedBy(
     where: { id: sourceId, notebook: { ownerId } },
     data: written,
   })
+}
+
+/** A PDF source whose file has not been notified yet: where its object is expected to be. */
+export interface SourceAwaitingItsUpload {
+  id: string
+  blobPathname: string
+}
+
+/**
+ * The PDF source an upload is for, or nothing when the id names none of this owner's - and
+ * nothing, either, once a delivery has been attempted for it.
+ *
+ * Both halves of the upload handshake ask this: the one that mints a token to write the object,
+ * and the one that says the object has landed. `PENDING` is the whole of what they may act on,
+ * because a source past it has been picked up by the queue and its file has been read already.
+ * It does not mean the file has not landed - the source stays `PENDING` from the moment it is
+ * created until a delivery is attempted - so this is not what stops a second token being minted
+ * for one source. What stops that token being any use is the terms it is minted under.
+ */
+export async function getSourceAwaitingItsUploadOwnedBy(
+  ownerId: string,
+  sourceId: string,
+): Promise<SourceAwaitingItsUpload | null> {
+  const source = await prisma.source.findFirst({
+    where: {
+      id: sourceId,
+      notebook: { ownerId },
+      kind: 'PDF',
+      status: 'PENDING',
+      blobPathname: { not: null },
+    },
+    select: { id: true, blobPathname: true },
+  })
+
+  return source?.blobPathname ? { id: source.id, blobPathname: source.blobPathname } : null
 }

@@ -1,3 +1,4 @@
+import { readStoredPdf } from '@/lib/blob/uploadedPdfStore'
 import {
   createFileSearchStore,
   deleteDocumentFromFileSearchStore,
@@ -30,6 +31,7 @@ export interface IngestionDelivery {
 
 /** The steps ingestion goes through, and what it means to a reader when one of them fails. */
 const INGESTION_STEPS = {
+  readingTheUpload: 'the uploaded file could not be read back from storage',
   makingTheStore: 'the search index for this notebook could not be created',
   clearingAnEarlierAttempt: 'an earlier copy of this source could not be cleared from the search index',
   uploading: 'this source could not be sent to the search index',
@@ -75,6 +77,10 @@ export async function ingestSource(
   let indexedInto: string | undefined
 
   try {
+    // Read before anything is made or cleared: a file that is not there to be indexed is a
+    // failure that should cost this notebook nothing, least of all a store it did not have.
+    const contents = await contentsOf(source)
+
     const storeName = await during('makingTheStore', () =>
       fileSearchStoreForNotebook(ownerId, source.notebook),
     )
@@ -84,10 +90,7 @@ export async function ingestSource(
     await during('clearingAnEarlierAttempt', () => clearEarlierAttemptsAt(storeName, sourceId))
 
     await during('uploading', () =>
-      uploadDocumentToFileSearchStore(storeName, {
-        displayName: sourceId,
-        contents: contentsOf(source),
-      }),
+      uploadDocumentToFileSearchStore(storeName, { displayName: sourceId, contents }),
     )
 
     const documentName = await during('indexing', () => awaitIndexedDocument(storeName, sourceId))
@@ -192,13 +195,35 @@ async function clearEarlierAttemptsAt(storeName: string, sourceId: string): Prom
   }
 }
 
-/** What is uploaded: for a pasted source, the body kept on the row, as plain text. */
-function contentsOf(source: SourceToIngest): Blob {
-  if (source.kind !== 'TEXT' || source.textBody === null) {
-    throw new Error(`the ${source.kind} source ${source.id} carries nothing to index`)
+/**
+ * What is uploaded: for a pasted source the body kept on the row, and for an uploaded one the
+ * file itself, read back from the store it was written to. The bytes of a PDF live in exactly
+ * one place this application can reach, and this is the only thing that reaches it.
+ */
+async function contentsOf(source: SourceToIngest): Promise<Blob> {
+  if (source.kind === 'TEXT') {
+    if (source.textBody === null) {
+      throw new Error(`the TEXT source ${source.id} carries nothing to index`)
+    }
+
+    return new Blob([source.textBody], { type: 'text/plain' })
   }
 
-  return new Blob([source.textBody], { type: 'text/plain' })
+  const { blobPathname } = source
+
+  if (!blobPathname) {
+    throw new Error(`the PDF source ${source.id} was never given anywhere to store a file`)
+  }
+
+  return during('readingTheUpload', async () => {
+    const stored = await readStoredPdf(blobPathname)
+
+    if (!stored) {
+      throw new Error(`nothing is stored at ${blobPathname} for the source ${source.id}`)
+    }
+
+    return stored
+  })
 }
 
 class IngestionStepFailed extends Error {

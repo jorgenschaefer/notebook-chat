@@ -6,9 +6,11 @@ import { getCurrentUserId } from '@/lib/auth/currentUser'
 import { issueSession } from '@/lib/auth/session'
 import {
   createNotebookOwnedBy,
+  createSourceInNotebookOwnedBy,
   getNotebooksOwnedBy,
   type Notebook,
 } from '@/lib/notebooks/notebookStore'
+import { blobPathnameForSource } from '@/lib/sources/uploadedPdfSource'
 import { filesUnder, isGenerated, isTest } from './projectFiles'
 import {
   allRouteHandlers,
@@ -20,10 +22,11 @@ import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 /**
  * The records one user owns, which another user is driven at every route against. Later work
- * adds a source id, a message id, and a citation id beside the notebook.
+ * adds a message id and a citation id beside these two.
  */
 interface RecordsOfAnotherUser {
   notebookId: string
+  sourceId: string
 }
 
 /**
@@ -51,6 +54,53 @@ const OWNED_ROUTES: OwnedRoute[] = [
         body: JSON.stringify({ title: 'a source of mine', body: 'in a notebook of theirs' }),
       }),
     routeParametersFrom: ({ notebookId }) => ({ notebookId }),
+  },
+  {
+    path: 'app/api/notebooks/[notebookId]/sources/uploads/route.ts',
+    method: 'POST',
+    requestAgainst: ({ notebookId }, session) =>
+      requestCarrying(
+        session,
+        `https://notebooklm.example/api/notebooks/${notebookId}/sources/uploads`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            filename: 'mine.pdf',
+            sizeInBytes: 4096,
+            contentType: 'application/pdf',
+          }),
+        },
+      ),
+    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
+  },
+  {
+    // Addressed by a source id in the request body rather than in the path: the store hands the
+    // route a pathname the browser chose, and the source it names is somebody's all the same.
+    path: 'app/api/sources/uploads/token/route.ts',
+    method: 'POST',
+    requestAgainst: ({ sourceId }, session) =>
+      requestCarrying(session, 'https://notebooklm.example/api/sources/uploads/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'blob.generate-client-token',
+          payload: {
+            pathname: blobPathnameForSource(sourceId),
+            clientPayload: sourceId,
+            multipart: false,
+          },
+        }),
+      }),
+  },
+  {
+    path: 'app/api/sources/[sourceId]/uploaded/route.ts',
+    method: 'POST',
+    requestAgainst: ({ sourceId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/sources/${sourceId}/uploaded`, {
+        method: 'POST',
+      }),
+    routeParametersFrom: ({ sourceId }) => ({ sourceId }),
   },
 ]
 
@@ -156,7 +206,7 @@ async function complaintsAboutReachingAnotherUsersRecord(
 
 let signedIn = { id: '', session: '' }
 let anotherUser = { id: '', notebook: {} as Notebook }
-let anotherUsersRecords: RecordsOfAnotherUser = { notebookId: '' }
+let anotherUsersRecords: RecordsOfAnotherUser = { notebookId: '', sourceId: '' }
 
 const accountFor = (name: string) => createTestAccount(name, testDomain)
 const removeTestData = () => removeTestAccounts(testDomain)
@@ -170,7 +220,17 @@ beforeEach(async () => {
   const anotherUserId = await accountFor('another-user')
   const theirNotebook = await createNotebookOwnedBy(anotherUserId, "another user's notebook")
   anotherUser = { id: anotherUserId, notebook: theirNotebook }
-  anotherUsersRecords = { notebookId: theirNotebook.id }
+
+  // A PDF source of theirs, waiting for a file: the state every route in the upload handshake
+  // acts on, so driving those routes against it asks the question they are here to answer.
+  const theirSource = await createSourceInNotebookOwnedBy(anotherUserId, theirNotebook.id, {
+    title: "another user's source.pdf",
+    kind: 'PDF',
+  })
+
+  if (!theirSource.created) throw new Error('the other user could not be given a source')
+
+  anotherUsersRecords = { notebookId: theirNotebook.id, sourceId: theirSource.source.id }
 })
 
 afterEach(async () => {
@@ -297,7 +357,8 @@ describe('a route that addresses no record at all', () => {
       expect(body, where).not.toContain("another user's notebook")
       // And it left the other user where it found them, which a body scan cannot see.
       expect(await getNotebooksOwnedBy(anotherUser.id), where).toEqual([
-        { id: anotherUser.notebook.id, title: anotherUser.notebook.title, sourceCount: 0 },
+        // The one source the setup gave them, and nothing this user's calls left behind.
+        { id: anotherUser.notebook.id, title: anotherUser.notebook.title, sourceCount: 1 },
       ])
     }
   })

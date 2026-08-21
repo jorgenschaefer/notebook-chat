@@ -42,6 +42,9 @@ afterEach(() => {
 
 const openTheDialog = () => fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
 
+const chooseTheUploadTab = () =>
+  fireEvent.click(screen.getByRole('tab', { name: 'Upload PDF' }))
+
 function pasteASource() {
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Aqueduct maintenance' } })
   fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Laid in courses.' } })
@@ -79,7 +82,7 @@ describe('adding a source to a notebook', () => {
 })
 
 describe('the kinds of source a notebook takes', () => {
-  it('are tabs, so a second kind arrives beside this one rather than in place of it', () => {
+  it('are tabs, one for each way a source gets in', () => {
     render(<AddSourceDialog notebookId="aqueducts" />)
 
     openTheDialog()
@@ -87,6 +90,7 @@ describe('the kinds of source a notebook takes', () => {
     const tabs = screen.getByRole('tablist')
 
     expect(within(tabs).getByRole('tab', { name: 'Paste text' })).toBeDefined()
+    expect(within(tabs).getByRole('tab', { name: 'Upload PDF' })).toBeDefined()
   })
 
   it('open on the one they name, which is what a reader is then typing into', () => {
@@ -99,6 +103,59 @@ describe('the kinds of source a notebook takes', () => {
     expect(pasting.getAttribute('aria-selected')).toBe('true')
     expect(within(screen.getByRole('tabpanel', { name: 'Paste text' })).getByLabelText('Text'))
       .toBeDefined()
+  })
+
+  it('show the one that is chosen, and only that one', () => {
+    render(<AddSourceDialog notebookId="aqueducts" />)
+
+    openTheDialog()
+    chooseTheUploadTab()
+
+    expect(screen.getByRole('tab', { name: 'Upload PDF' }).getAttribute('aria-selected')).toBe(
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Paste text' }).getAttribute('aria-selected')).toBe(
+      'false',
+    )
+    expect(within(screen.getByRole('tabpanel', { name: 'Upload PDF' })).getByLabelText('PDF'))
+      .toBeDefined()
+    expect(screen.queryByLabelText('Text')).toBeNull()
+  })
+
+  it('point the reader at a panel that is on the page, which only the chosen one has', () => {
+    render(<AddSourceDialog notebookId="aqueducts" />)
+
+    openTheDialog()
+
+    const controlled = screen
+      .getAllByRole('tab')
+      .map((tab) => tab.getAttribute('aria-controls'))
+      .filter((id) => id !== null)
+
+    expect(controlled).toHaveLength(1)
+    expect(document.getElementById(controlled[0])).not.toBeNull()
+  })
+
+  it('are stepped between more than once, so neither is a door that shuts behind it', () => {
+    render(<AddSourceDialog notebookId="aqueducts" />)
+
+    openTheDialog()
+    chooseTheUploadTab()
+    fireEvent.click(screen.getByRole('tab', { name: 'Paste text' }))
+
+    expect(screen.getByLabelText('Text')).toBeDefined()
+    expect(screen.queryByLabelText('PDF')).toBeNull()
+  })
+
+  it('open on the paste tab again next time, rather than on whatever was chosen last', () => {
+    render(<AddSourceDialog notebookId="aqueducts" />)
+
+    openTheDialog()
+    chooseTheUploadTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    openTheDialog()
+
+    expect(screen.getByLabelText('Text')).toBeDefined()
   })
 })
 
