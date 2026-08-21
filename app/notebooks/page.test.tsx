@@ -5,10 +5,19 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentUserId } from '@/lib/auth/currentUser'
 import { getNotebooksOwnedBy, type ListedNotebook } from '@/lib/notebooks/notebookStore'
+import { DeleteNotebookMenu } from './deleteNotebookMenu'
 import NotebooksPage from './page'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserId: vi.fn() }))
 vi.mock('@/lib/notebooks/notebookStore', () => ({ getNotebooksOwnedBy: vi.fn() }))
+// Wrapped rather than replaced: the menu on each card is the real one, and which notebook the
+// card handed it is read off the wrapper - nothing it renders says which notebook it would
+// delete, and deleting the wrong one is not something a card can be seen doing.
+vi.mock('./deleteNotebookMenu', async (importOriginal) => ({
+  DeleteNotebookMenu: vi.fn(
+    (await importOriginal<typeof import('./deleteNotebookMenu')>()).DeleteNotebookMenu,
+  ),
+}))
 vi.mock('next/navigation', () => ({
   redirect: vi.fn(() => {
     throw new Error('redirected')
@@ -18,6 +27,7 @@ vi.mock('next/navigation', () => ({
 
 const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
 const getNotebooksOwnedByStub = vi.mocked(getNotebooksOwnedBy)
+const deleteNotebookMenuStub = vi.mocked(DeleteNotebookMenu)
 const redirectStub = vi.mocked(redirect)
 
 function notebook(id: string, title: string, sourceCount = 0): ListedNotebook {
@@ -36,6 +46,7 @@ beforeEach(() => {
   getCurrentUserIdStub.mockResolvedValue('the-signed-in-user')
   getNotebooksOwnedByStub.mockReset()
   getNotebooksOwnedByStub.mockResolvedValue([])
+  deleteNotebookMenuStub.mockClear()
   redirectStub.mockClear()
 })
 
@@ -91,6 +102,38 @@ describe('the notebook list', () => {
 
   it('offers the signed-in user a way back out', async () => {
     expect(await renderNotebooksPage()).toContain('Sign out')
+  })
+})
+
+describe('a notebook on the list', () => {
+  beforeEach(() => {
+    getNotebooksOwnedByStub.mockResolvedValue([
+      notebook('aqueducts', 'Roman aqueducts'),
+      notebook('roads', 'Roman roads'),
+    ])
+  })
+
+  it('can be deleted from the card it is shown on, without being opened first', async () => {
+    await renderNotebooksPage()
+
+    const card = screen.getByRole('link', { name: /Roman aqueducts/ }).closest('li')
+
+    expect(card).not.toBeNull()
+    expect(
+      within(card as HTMLElement).getByRole('button', {
+        name: 'Notebook actions for “Roman aqueducts”',
+      }),
+    ).toBeDefined()
+  })
+
+  it('carries its own menu, so the one pressed deletes the notebook beside it', async () => {
+    await renderNotebooksPage()
+
+    expect(deleteNotebookMenuStub).toHaveBeenCalledTimes(2)
+    expect(deleteNotebookMenuStub.mock.calls.map(([{ notebook }]) => notebook)).toEqual([
+      { id: 'aqueducts', title: 'Roman aqueducts' },
+      { id: 'roads', title: 'Roman roads' },
+    ])
   })
 })
 

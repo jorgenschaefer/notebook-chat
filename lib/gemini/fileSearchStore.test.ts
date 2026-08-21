@@ -1,6 +1,8 @@
+import { ApiError } from '@google/genai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createFileSearchStore,
+  deleteFileSearchStore,
   findDocumentsDisplayedAs,
   uploadDocumentToFileSearchStore,
 } from './fileSearchStore'
@@ -9,13 +11,19 @@ import { geminiClient } from './geminiClient'
 vi.mock('./geminiClient', () => ({ geminiClient: vi.fn() }))
 
 const create = vi.fn()
+const deleteStore = vi.fn()
 const list = vi.fn()
 const upload = vi.fn()
 
 /** Enough of the client for the two calls that read something back and decide what it meant. */
 function pretendGeminiAnswers(): void {
   vi.mocked(geminiClient).mockReturnValue({
-    fileSearchStores: { create, documents: { list }, uploadToFileSearchStore: upload },
+    fileSearchStores: {
+      create,
+      delete: deleteStore,
+      documents: { list },
+      uploadToFileSearchStore: upload,
+    },
   } as unknown as ReturnType<typeof geminiClient>)
 }
 
@@ -28,6 +36,7 @@ const aPageOf = (documents: unknown[]) => ({
 
 beforeEach(() => {
   create.mockReset()
+  deleteStore.mockReset()
   list.mockReset()
   upload.mockReset()
   vi.mocked(geminiClient).mockReset()
@@ -45,6 +54,42 @@ describe('a store the application asked for', () => {
     create.mockResolvedValue({})
 
     await expect(createFileSearchStore('aqueducts')).rejects.toThrow(/named it nothing/i)
+  })
+})
+
+describe('a store the application asked to be rid of', () => {
+  it('is removed along with everything indexed in it, rather than emptied first', async () => {
+    await deleteFileSearchStore('fileSearchStores/aqueducts-123')
+
+    expect(deleteStore).toHaveBeenCalledWith({
+      name: 'fileSearchStores/aqueducts-123',
+      config: { force: true },
+    })
+  })
+
+  it('counts as gone when it is not there, that being the state that was asked for', async () => {
+    // The answer to a deletion can go missing after the store has taken it: the notebook still
+    // names a store that is no longer there, and the reader asks again. A refusal here would
+    // fail that second attempt on its first step, leaving a notebook nobody could ever delete.
+    deleteStore.mockRejectedValue(new ApiError({ message: 'store not found', status: 404 }))
+
+    await expect(deleteFileSearchStore('fileSearchStores/aqueducts-123')).resolves.toBeUndefined()
+  })
+
+  it('is a failure on anything else, which is a store still holding what it held', async () => {
+    deleteStore.mockRejectedValue(new ApiError({ message: 'try later', status: 503 }))
+
+    await expect(deleteFileSearchStore('fileSearchStores/aqueducts-123')).rejects.toThrow(
+      /try later/,
+    )
+  })
+
+  it('is a failure, too, when the refusal was never the store’s to give', async () => {
+    deleteStore.mockRejectedValue(new Error('the connection went'))
+
+    await expect(deleteFileSearchStore('fileSearchStores/aqueducts-123')).rejects.toThrow(
+      /the connection went/,
+    )
   })
 })
 

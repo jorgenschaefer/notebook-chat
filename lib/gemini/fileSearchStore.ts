@@ -6,6 +6,7 @@
  * network; the two that read an answer back and say what it meant are not, because that reading
  * is a decision like any other.
  */
+import { ApiError } from '@google/genai'
 import { geminiClient } from './geminiClient'
 
 /**
@@ -41,9 +42,26 @@ export async function createFileSearchStore(displayName: string): Promise<string
   return store.name
 }
 
-/** Removes a store and everything indexed in it. */
+/** What the API answers about a resource it does not hold. */
+const NOT_FOUND = 404
+
+/**
+ * Removes a store and everything indexed in it. A store that is not there is already in the
+ * state asked for, exactly as a Blob pathname with nothing behind it is.
+ *
+ * That reading is the whole reason this call is not a bare relay: the answer to a deletion can
+ * go missing after the store has acted on it, which leaves a notebook naming a store that no
+ * longer exists. Refusing the next attempt would fail it on its first step for ever, and the
+ * notebook could then never be deleted at all.
+ */
 export async function deleteFileSearchStore(storeName: string): Promise<void> {
-  await geminiClient().fileSearchStores.delete({ name: storeName, config: { force: true } })
+  try {
+    await geminiClient().fileSearchStores.delete({ name: storeName, config: { force: true } })
+  } catch (refusal) {
+    if (!(refusal instanceof ApiError) || refusal.status !== NOT_FOUND) {
+      throw refusal
+    }
+  }
 }
 
 /**

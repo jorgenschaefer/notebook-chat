@@ -39,7 +39,7 @@ export default async function NotebookPage({
   }
 
   return (
-    <AppShell notebookTitle={notebook.title}>
+    <AppShell notebook={{ id: notebook.id, title: notebook.title }}>
       <main className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-6 px-6 py-6 md:grid-cols-3">
         <NotebookPanes
           notebookId={notebook.id}

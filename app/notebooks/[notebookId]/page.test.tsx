@@ -11,6 +11,7 @@ import {
   type ConversationTurn,
   type ListedSource,
 } from '@/lib/notebooks/notebookStore'
+import { DeleteNotebookMenu } from '../deleteNotebookMenu'
 import { NotebookPanes } from './notebookPanes'
 import NotebookPage from './page'
 
@@ -24,6 +25,13 @@ vi.mock('@/lib/notebooks/notebookStore', () => ({
 // handed them is read off the wrapper.
 vi.mock('./notebookPanes', async (importOriginal) => ({
   NotebookPanes: vi.fn((await importOriginal<typeof import('./notebookPanes')>()).NotebookPanes),
+}))
+// Wrapped the same way: which notebook the top bar would delete is not something the rendered
+// page says, and deleting the wrong one is the mistake worth pinning.
+vi.mock('../deleteNotebookMenu', async (importOriginal) => ({
+  DeleteNotebookMenu: vi.fn(
+    (await importOriginal<typeof import('../deleteNotebookMenu')>()).DeleteNotebookMenu,
+  ),
 }))
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(() => {
@@ -40,6 +48,7 @@ const getNotebookOwnedByStub = vi.mocked(getNotebookOwnedBy)
 const getSourcesInNotebookOwnedByStub = vi.mocked(getSourcesInNotebookOwnedBy)
 const getConversationInNotebookOwnedByStub = vi.mocked(getConversationInNotebookOwnedBy)
 const notebookPanesStub = vi.mocked(NotebookPanes)
+const deleteNotebookMenuStub = vi.mocked(DeleteNotebookMenu)
 const notFoundStub = vi.mocked(notFound)
 const redirectStub = vi.mocked(redirect)
 
@@ -62,6 +71,7 @@ beforeEach(() => {
   getConversationInNotebookOwnedByStub.mockReset()
   getConversationInNotebookOwnedByStub.mockResolvedValue([])
   notebookPanesStub.mockClear()
+  deleteNotebookMenuStub.mockClear()
   notFoundStub.mockClear()
   redirectStub.mockClear()
 })
@@ -229,5 +239,27 @@ describe('the conversation a notebook holds', () => {
 
     await expect(openNotebook('somebody-elses-notebook')).rejects.toThrow('not found')
     expect(getConversationInNotebookOwnedByStub).not.toHaveBeenCalled()
+  })
+})
+
+describe('the notebook a reader has open', () => {
+  it('can be deleted from the top bar, which names it and is the only thing above the panes', async () => {
+    document.body.innerHTML = renderToStaticMarkup(await openNotebook())
+
+    expect(
+      screen.getByRole('button', { name: 'Notebook actions for “Roman aqueducts”' }),
+    ).toBeDefined()
+  })
+
+  it('is the notebook that menu would delete, rather than whichever one was asked for', async () => {
+    // Read off the menu rather than off the page: nothing it renders says which notebook it
+    // acts on, and the id it was handed is the whole of what a confirmed deletion sends.
+    renderToStaticMarkup(await openNotebook())
+
+    expect(deleteNotebookMenuStub).toHaveBeenCalledTimes(1)
+    expect(deleteNotebookMenuStub.mock.calls[0][0].notebook).toEqual({
+      id: 'aqueducts',
+      title: 'Roman aqueducts',
+    })
   })
 })

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { getNotebooksOwnedBy } from '@/lib/notebooks/notebookStore'
 import { AppShell } from './appShell'
 import { CreateNotebookForm } from './createNotebookForm'
+import { DeleteNotebookMenu } from './deleteNotebookMenu'
 import { requireSignedInUserId } from './requireSignedInUserId'
 
 export default async function NotebooksPage() {
@@ -50,11 +51,16 @@ function NotebookCard({
   sourceCount: number
 }) {
   return (
-    <li className="rounded-lg border">
-      <Link href={`/notebooks/${id}`} className="hover:bg-accent flex flex-col gap-1 p-4">
+    <li className="flex items-start justify-between gap-1 rounded-lg border">
+      {/* The card is the link and the menu sits beside it rather than inside it: a button within
+          a link is a press the browser has to guess the meaning of. */}
+      <Link href={`/notebooks/${id}`} className="hover:bg-accent flex flex-1 flex-col gap-1 p-4">
         <span className="font-medium">{title}</span>
         <span className="text-muted-foreground text-sm">{howManySources(sourceCount)}</span>
       </Link>
+      <div className="p-2">
+        <DeleteNotebookMenu notebook={{ id, title }} />
+      </div>
     </li>
   )
 }

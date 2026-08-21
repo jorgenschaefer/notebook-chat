@@ -62,6 +62,15 @@ const OWNED_ROUTES: OwnedRoute[] = [
     routeParametersFrom: ({ notebookId }) => ({ notebookId }),
   },
   {
+    path: 'app/api/notebooks/[notebookId]/route.ts',
+    method: 'DELETE',
+    requestAgainst: ({ notebookId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}`, {
+        method: 'DELETE',
+      }),
+    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
+  },
+  {
     path: 'app/api/notebooks/[notebookId]/chat/route.ts',
     method: 'POST',
     requestAgainst: ({ notebookId }, session) =>

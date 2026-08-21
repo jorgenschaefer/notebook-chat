@@ -360,6 +360,55 @@ export async function deleteSourceOwnedBy(ownerId: string, sourceId: string): Pr
   await prisma.source.deleteMany({ where: { id: sourceId, notebook: { ownerId } } })
 }
 
+/**
+ * A notebook on its way out, with everywhere something of it is kept outside this database: the
+ * search index it owns, and the file stored for each of its sources that has one.
+ *
+ * The sources are carried along rather than swept for by pathname, because the rows are the
+ * record of what was ever stored: a sweep would go by how a pathname is spelled, and delete
+ * whatever happened to match rather than what this notebook owns.
+ */
+export interface NotebookToDelete {
+  id: string
+  fileSearchStoreName: string | null
+  sources: { id: string; blobPathname: string | null }[]
+}
+
+/** The notebook a deletion names, or nothing when the id names none of this owner's. */
+export async function getNotebookToDeleteOwnedBy(
+  ownerId: string,
+  notebookId: string,
+): Promise<NotebookToDelete | null> {
+  return prisma.notebook.findFirst({
+    where: { id: notebookId, ownerId },
+    select: {
+      id: true,
+      fileSearchStoreName: true,
+      sources: { select: { id: true, blobPathname: true } },
+    },
+  })
+}
+
+/**
+ * Takes one notebook away, once whatever is kept of it outside this database is gone.
+ *
+ * Its sources, its conversation and the citations on that conversation go with it, by the
+ * database's own doing rather than by being named here: the notebook is what they hang off, and
+ * a row that outlived it would be a row nothing could ever reach.
+ *
+ * Filtered by owner as every write here is, so a notebook of somebody else's is left where it is
+ * rather than refused.
+ */
+export async function deleteNotebookOwnedBy(ownerId: string, notebookId: string): Promise<void> {
+  // Loudly, rather than by widening: a filter value that is not there is no filter at all in the
+  // query builder, so a missing id would take every notebook this owner has and report a deletion.
+  if (!notebookId) {
+    throw new Error('a notebook cannot be deleted without knowing which one')
+  }
+
+  await prisma.notebook.deleteMany({ where: { id: notebookId, ownerId } })
+}
+
 /** A PDF source whose file has not been notified yet: where its object is expected to be. */
 export interface SourceAwaitingItsUpload {
   id: string

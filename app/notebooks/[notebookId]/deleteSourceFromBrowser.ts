@@ -1,8 +1,4 @@
-/**
- * How long the deletion is waited on before it is given up on. A connection that hangs rather
- * than fails would otherwise leave the reader watching a dialog that never settles.
- */
-const BEFORE_DELETING_IS_GIVEN_UP_ON_MS = 10_000
+import { askTheServerToRemove } from '../askTheServerToRemove'
 
 export type DeletedSource = { deleted: true } | { deleted: false; message: string }
 
@@ -20,36 +16,10 @@ const THE_SOURCE_COULD_NOT_BE_DELETED = 'The source could not be deleted. Try ag
  * for it again.
  */
 export async function deleteSourceFromBrowser(sourceId: string): Promise<DeletedSource> {
-  const response = await fetch(`/api/sources/${encodeURIComponent(sourceId)}`, {
-    method: 'DELETE',
-    signal: AbortSignal.timeout(BEFORE_DELETING_IS_GIVEN_UP_ON_MS),
-  }).catch(() => null)
+  const removal = await askTheServerToRemove(
+    `/api/sources/${encodeURIComponent(sourceId)}`,
+    THE_SOURCE_COULD_NOT_BE_DELETED,
+  )
 
-  if (!response) {
-    return { deleted: false, message: THE_SOURCE_COULD_NOT_BE_DELETED }
-  }
-
-  // The one answer this application gives when the source is gone, rather than any agreeable
-  // status: a gateway or a captive portal answering `200` in its place would otherwise take the
-  // source off the screen while the notebook still holds every byte of it.
-  //
-  // A source that is not there is the state that was asked for, so it counts as gone too. A
-  // reader who confirmed twice, or who deleted it in another tab, is told it worked - which is
-  // true - rather than shown a failure that would have them try it a third time. The route
-  // answers the same way for a source that was never theirs, and one of those never reaches this
-  // list to be deleted from it.
-  if (response.status === 204 || response.status === 404) {
-    return { deleted: true }
-  }
-
-  // A refusal this application composed carries words meant for a reader; anything else - a
-  // gateway that answered instead, a body that is not ours - carries none, and telling the
-  // reader to try again beats showing them the wreckage.
-  const refused = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>
-
-  return {
-    deleted: false,
-    message:
-      typeof refused.message === 'string' ? refused.message : THE_SOURCE_COULD_NOT_BE_DELETED,
-  }
+  return removal.removed ? { deleted: true } : { deleted: false, message: removal.message }
 }
