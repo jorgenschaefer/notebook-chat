@@ -1,6 +1,6 @@
 ---
 id: 09
-status: todo
+status: done
 depends_on: [08]
 spec: ../notebooklm-mvp.md
 spec_hash: 6ff7fff9bec6
@@ -46,3 +46,18 @@ spec_hash: 6ff7fff9bec6
 - The answer text the offsets index into must be assembled from the response parts that carry `text`; a part may instead carry only a `thoughtSignature`, and including it shifts every marker.
 - C-15 is pinned by two sources sharing a filename, each resolving to its own citation. A test with distinct filenames passes under a wrong join key.
 - US-9.4's test deletes the source row directly and asserts the citation survives with its text intact. Write it in the same change as the migration, so a `Cascade` relation fails immediately rather than at ticket 11.
+
+## Record
+**Commit:** 2723f10
+**Decisions:**
+- The answer is trimmed at its end only, never at its front: a leading space taken off would move every persisted byte offset with it - `lib/gemini/groundedAnswer.ts:88`.
+- A grounding whose segment carries no `endIndex` is dropped. The spec fixes an absent `startIndex` at zero and says nothing about an absent end, and an end is where a marker goes - a stretch without one names no place at all - `lib/gemini/answerGroundings.ts:50`.
+- A grounding whose display name is no source of the answering notebook is dropped rather than written with a dangling id. The spec is silent on it; the case is a source deleted while the answer was being written, and a citation pointing at nothing is worse than one absent - `lib/notebooks/notebookStore.ts:576`.
+- Citations are numbered in the order their markers are met, one number per grounding, so two passages behind one sentence get two markers side by side. The spec says "each citation appears inline as a numbered marker" and does not say what happens when a sentence rests on several - `lib/chat/citationMarkers.ts:31`.
+- An offset landing inside a multi-byte character is walked forward to the end of that character. Rejected cutting where the offset says, which decodes to a replacement character on both sides and shows the reader two characters nobody wrote - `lib/chat/citationMarkers.ts:66`.
+- The panel opens the citation from the marker and from a list under the answer alike. The design asks for both; rejected making the list inert text, since the marker is a superscript digit and the list is the reachable version of it - `app/notebooks/[notebookId]/conversation.tsx:182`.
+**Unresolved:**
+- Review asked that the page be shown on the source's kind rather than on the page being present. Left as is: a text source never carries one, so the two conditions cannot differ, and the second would be a guard against a case the write path does not produce.
+- Review noted that "offers no way through to it" holds vacuously, since the panel links out for no source at all. Left as is: strengthening it would mean asserting against navigation that does not exist.
+- Review asked for the jsdom modal-dialog stand-in to sit beside its three callers rather than in `tests/`. Left there because `app/` and `lib/` are both swept by the tests that make claims about the application's own files, and a test fixture is not one of those.
+- Review noted that the citations to be written are looked up against the notebook even when there are none. Left as is: an ungrounded answer is the uncommon case, and the query sits behind a model call measured in seconds.
