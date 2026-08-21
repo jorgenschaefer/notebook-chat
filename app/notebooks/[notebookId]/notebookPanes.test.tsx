@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListedSource, SourceStatus } from '@/lib/notebooks/notebookStore'
+import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
+import { deleteSourceFromBrowser } from './deleteSourceFromBrowser'
 import { getSourcesInNotebookFromBrowser } from './getSourcesInNotebookFromBrowser'
 import { NotebookPanes } from './notebookPanes'
 
@@ -11,8 +13,10 @@ vi.mock('next/navigation', () => ({
 vi.mock('./getSourcesInNotebookFromBrowser', () => ({
   getSourcesInNotebookFromBrowser: vi.fn(),
 }))
+vi.mock('./deleteSourceFromBrowser', () => ({ deleteSourceFromBrowser: vi.fn() }))
 
 const getSourcesInNotebookFromBrowserStub = vi.mocked(getSourcesInNotebookFromBrowser)
+const deleteSourceFromBrowserStub = vi.mocked(deleteSourceFromBrowser)
 
 function source(title: string, status: SourceStatus): ListedSource {
   return {
@@ -38,14 +42,11 @@ const composer = () => screen.getByLabelText('Question')
 
 beforeEach(() => {
   vi.useFakeTimers()
-  // The pane holds the dialog a source is added from, and jsdom implements neither of the two
-  // calls that open and shut one.
-  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
-    this.open = true
-  }
-  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
-    this.open = false
-  }
+  // The pane holds the dialog a source is added from and the one a deletion is confirmed in, and
+  // jsdom implements none of what a browser does with either.
+  standInForTheBrowsersModalDialogs()
+  deleteSourceFromBrowserStub.mockReset()
+  deleteSourceFromBrowserStub.mockResolvedValue({ deleted: true })
   getSourcesInNotebookFromBrowserStub.mockReset()
   getSourcesInNotebookFromBrowserStub.mockResolvedValue({
     answered: false,
@@ -55,8 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+  stopStandingInForThem()
   vi.useRealTimers()
 })
 
@@ -92,5 +92,41 @@ describe('the two panes a notebook is read in', () => {
 
     expect(screen.getByRole('region', { name: 'Sources' })).toBeDefined()
     expect(screen.getByRole('region', { name: 'Conversation' })).toBeDefined()
+  })
+})
+
+describe('a notebook whose only ready source is deleted', () => {
+  /** Through the menu on the row and the dialog it opens, as a reader deletes one. */
+  async function deleteTheSource(title: string): Promise<void> {
+    const listed = screen.getByText(title).closest('li')
+
+    if (!listed) throw new Error(`${title} is not on the list`)
+
+    fireEvent.click(within(listed).getByRole('button', { name: `Source actions for “${title}”` }))
+    // The menu's, which is the only one on the page until the dialog it opens is on it.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete source' }))
+    // And the dialog's, the menu having closed behind it.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete source' }))
+
+    await act(async () => {})
+  }
+
+  it('leaves the reader on the list rather than at the top of the document', async () => {
+    renderPanes([source('Aqueduct maintenance', 'READY'), source('Arch construction', 'READY')])
+
+    await deleteTheSource('Arch construction')
+
+    // The menu the reader pressed in went with its row, and the dialog hands focus back to what
+    // opened it - which is no longer on the page.
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('takes it off the list and shuts the composer, both panes reading one watch', async () => {
+    renderPanes([source('Aqueduct maintenance', 'READY')])
+
+    await deleteTheSource('Aqueduct maintenance')
+
+    expect(screen.queryByText('Aqueduct maintenance')).toBeNull()
+    expect(composer()).toHaveProperty('disabled', true)
   })
 })

@@ -235,17 +235,22 @@ export async function startIngestingSource(ownerId: string, sourceId: string): P
   await updateSourceOwnedBy(ownerId, sourceId, { status: 'INDEXING', errorMessage: null })
 }
 
-/** The search index holds the source and can be questioned against it. */
+/**
+ * The search index holds the source and can be questioned against it - and whether there was
+ * still a source to record it against, false when it was deleted while the indexing went on.
+ */
 export async function recordSourceIndexed(
   ownerId: string,
   sourceId: string,
   geminiDocumentName: string,
-): Promise<void> {
-  await updateSourceOwnedBy(ownerId, sourceId, {
+): Promise<boolean> {
+  const written = await updateSourceOwnedBy(ownerId, sourceId, {
     status: 'READY',
     geminiDocumentName,
     errorMessage: null,
   })
+
+  return written === 1
 }
 
 /** The deliveries are spent, and the reason is what the owner is shown. */
@@ -291,6 +296,10 @@ export async function claimFileSearchStoreForNotebook(
 }
 
 /**
+ * How many rows were written, which is one or none: a source that is not this owner's, or is not
+ * there at all, is left alone rather than refused, so the count is the only way a caller can tell
+ * that what it was writing about has gone.
+ *
  * `updateMany` rather than `update`: the owner filter reaches through the notebook, which is not
  * part of any unique key, and a source of somebody else's must be untouched rather than refused.
  */
@@ -298,11 +307,57 @@ async function updateSourceOwnedBy(
   ownerId: string,
   sourceId: string,
   written: { status: SourceStatus; geminiDocumentName?: string; errorMessage: string | null },
-): Promise<void> {
-  await prisma.source.updateMany({
+): Promise<number> {
+  const { count } = await prisma.source.updateMany({
     where: { id: sourceId, notebook: { ownerId } },
     data: written,
   })
+
+  return count
+}
+
+/**
+ * A source on its way out, with the two places something of it is kept outside this database.
+ *
+ * The document name the row may carry is deliberately not among them: a source can hold a
+ * document in the store while that column is still null, so what deletes the document is the
+ * display name it was uploaded under, which is the source's own id.
+ */
+export interface SourceToDelete {
+  id: string
+  blobPathname: string | null
+  notebook: { fileSearchStoreName: string | null }
+}
+
+/** The source a deletion names, or nothing when the id names none of this owner's. */
+export async function getSourceToDeleteOwnedBy(
+  ownerId: string,
+  sourceId: string,
+): Promise<SourceToDelete | null> {
+  return prisma.source.findFirst({
+    where: { id: sourceId, notebook: { ownerId } },
+    select: {
+      id: true,
+      blobPathname: true,
+      notebook: { select: { fileSearchStoreName: true } },
+    },
+  })
+}
+
+/**
+ * Takes one source away, once whatever is kept of it outside this database is gone.
+ *
+ * Filtered by owner as every write here is, so a source of somebody else's is left where it is
+ * rather than refused.
+ */
+export async function deleteSourceOwnedBy(ownerId: string, sourceId: string): Promise<void> {
+  // Loudly, rather than by widening: a filter value that is not there is no filter at all in the
+  // query builder, so a missing id would take every source this owner has and report a deletion.
+  if (!sourceId) {
+    throw new Error('a source cannot be deleted without knowing which one')
+  }
+
+  await prisma.source.deleteMany({ where: { id: sourceId, notebook: { ownerId } } })
 }
 
 /** A PDF source whose file has not been notified yet: where its object is expected to be. */

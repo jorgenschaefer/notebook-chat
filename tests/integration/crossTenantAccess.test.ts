@@ -129,6 +129,15 @@ const OWNED_ROUTES: OwnedRoute[] = [
     routeParametersFrom: ({ textSourceId }) => ({ sourceId: textSourceId }),
   },
   {
+    path: 'app/api/sources/[sourceId]/route.ts',
+    method: 'DELETE',
+    requestAgainst: ({ sourceId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/sources/${sourceId}`, {
+        method: 'DELETE',
+      }),
+    routeParametersFrom: ({ sourceId }) => ({ sourceId }),
+  },
+  {
     path: 'app/api/sources/[sourceId]/uploaded/route.ts',
     method: 'POST',
     requestAgainst: ({ sourceId }, session) =>

@@ -1,31 +1,66 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListedSource, SourceStatus } from '@/lib/notebooks/notebookStore'
+import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
+import { deleteSourceFromBrowser } from './deleteSourceFromBrowser'
 import { SourceList } from './sourceList'
 
-function source(title: string, status: SourceStatus): ListedSource {
+vi.mock('./deleteSourceFromBrowser', () => ({ deleteSourceFromBrowser: vi.fn() }))
+
+const deleteSourceFromBrowserStub = vi.mocked(deleteSourceFromBrowser)
+
+function source(
+  title: string,
+  status: SourceStatus,
+  errorMessage: string | null = null,
+): ListedSource {
   return {
     id: title.toLowerCase().replaceAll(' ', '-'),
     title,
     kind: 'TEXT',
     status,
-    errorMessage: null,
+    errorMessage,
   }
 }
 
-function renderSources(sources: ListedSource[]): string {
-  const markup = renderToStaticMarkup(<SourceList sources={sources} />)
-  document.body.innerHTML = markup
+const onSourceDeleted = vi.fn()
 
-  return markup
+const renderSources = (sources: ListedSource[]) =>
+  render(<SourceList sources={sources} onSourceDeleted={onSourceDeleted} />)
+
+/** The menu on one source's own row, which is where everything that acts on it hangs. */
+function openTheMenuOn(title: string): void {
+  const listed = screen.getByText(title).closest('li')
+
+  if (!listed) throw new Error(`${title} is not on the list`)
+
+  fireEvent.click(within(listed).getByRole('button', { name: `Source actions for “${title}”` }))
 }
 
+/** The one in the menu, which is the only one on the page while the dialog is closed. */
+const theDeletionOnOffer = () => screen.getByRole('button', { name: 'Delete source' })
+
+function askToDelete(title: string): void {
+  openTheMenuOn(title)
+  fireEvent.click(theDeletionOnOffer())
+}
+
+/** The confirming press, which is the button in the dialog rather than the one in the menu. */
+function confirmTheDeletion(): void {
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete source' }))
+}
+
+beforeEach(() => {
+  standInForTheBrowsersModalDialogs()
+  onSourceDeleted.mockReset()
+  deleteSourceFromBrowserStub.mockReset()
+  deleteSourceFromBrowserStub.mockResolvedValue({ deleted: true })
+})
+
 afterEach(() => {
-  // What `renderSources` wrote is not React's to unmount, and a test that renders into the body
-  // would otherwise find the last test's markup sitting beside its own.
-  document.body.innerHTML = ''
+  cleanup()
+  stopStandingInForThem()
 })
 
 describe('the sources a notebook holds', () => {
@@ -128,5 +163,128 @@ describe('a notebook with no sources yet', () => {
     // yet, so an invitation to add a PDF is one the product cannot honour.
     expect(screen.getByText(/^Paste in some text[^.]*\.$/)).toBeDefined()
     expect(screen.queryByRole('list')).toBeNull()
+  })
+})
+
+describe('a source that failed', () => {
+  it('says why, which is what its owner has to go on', () => {
+    renderSources([
+      source('Aqueduct maintenance', 'FAILED', 'We could not add this source after 5 attempts.'),
+    ])
+
+    expect(screen.getByText('We could not add this source after 5 attempts.')).toBeDefined()
+  })
+
+  it('can be deleted, which is the whole of the recovery there is', () => {
+    renderSources([source('Aqueduct maintenance', 'FAILED', 'We could not add this source.')])
+
+    openTheMenuOn('Aqueduct maintenance')
+
+    expect(theDeletionOnOffer()).toBeDefined()
+  })
+})
+
+describe('a source deleted from the list', () => {
+  const listed = [source('Aqueduct maintenance', 'READY'), source('Arch construction', 'READY')]
+
+  it('offers its own menu, named by the source so twenty rows are not twenty of one button', () => {
+    renderSources(listed)
+
+    expect(
+      screen.getByRole('button', { name: 'Source actions for “Arch construction”' }),
+    ).toBeDefined()
+  })
+
+  it('is confirmed first, and the dialog names the source rather than asking if you are sure', () => {
+    renderSources(listed)
+
+    askToDelete('Aqueduct maintenance')
+
+    expect(within(screen.getByRole('dialog')).getByText(/Aqueduct maintenance/)).toBeDefined()
+  })
+
+  it('is not deleted by opening the dialog, which only asks', () => {
+    renderSources(listed)
+
+    askToDelete('Aqueduct maintenance')
+
+    expect(deleteSourceFromBrowserStub).not.toHaveBeenCalled()
+  })
+
+  it('is deleted once confirmed, and it is the source the menu was opened on', async () => {
+    renderSources(listed)
+
+    askToDelete('Arch construction')
+    confirmTheDeletion()
+
+    await waitFor(() =>
+      expect(deleteSourceFromBrowserStub).toHaveBeenCalledWith('arch-construction'),
+    )
+  })
+
+  it('is reported gone to whoever holds the list, which is what takes it off the screen', async () => {
+    renderSources(listed)
+
+    askToDelete('Arch construction')
+    confirmTheDeletion()
+
+    await waitFor(() => expect(onSourceDeleted).toHaveBeenCalledWith('arch-construction'))
+  })
+
+  it('closes the dialog once it is gone, there being nothing left to confirm', async () => {
+    renderSources(listed)
+
+    askToDelete('Aqueduct maintenance')
+    confirmTheDeletion()
+
+    await waitFor(() => expect(screen.queryByRole('dialog')?.hasAttribute('open')).toBeFalsy())
+  })
+
+  it('says the deletion is under way, and takes no second press while it is', async () => {
+    deleteSourceFromBrowserStub.mockReturnValue(new Promise(() => {}))
+    renderSources(listed)
+
+    askToDelete('Aqueduct maintenance')
+    confirmTheDeletion()
+
+    const asked = within(screen.getByRole('dialog'))
+
+    await waitFor(() => expect(asked.getByText('Removing…')).toBeDefined())
+    confirmTheDeletion()
+    expect(deleteSourceFromBrowserStub).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a source the server would not delete', () => {
+  beforeEach(() => {
+    deleteSourceFromBrowserStub.mockResolvedValue({
+      deleted: false,
+      message: 'This source could not be removed from the search index.',
+    })
+  })
+
+  it('stays on the list, because it is still in the notebook', async () => {
+    renderSources([source('Aqueduct maintenance', 'READY')])
+
+    askToDelete('Aqueduct maintenance')
+    confirmTheDeletion()
+
+    await waitFor(() => expect(deleteSourceFromBrowserStub).toHaveBeenCalled())
+    expect(onSourceDeleted).not.toHaveBeenCalled()
+  })
+
+  it('says why where the reader pressed, so it can be pressed again', async () => {
+    renderSources([source('Aqueduct maintenance', 'READY')])
+
+    askToDelete('Aqueduct maintenance')
+    confirmTheDeletion()
+
+    const asked = within(screen.getByRole('dialog'))
+
+    await waitFor(() =>
+      expect(
+        asked.getByText('This source could not be removed from the search index.'),
+      ).toBeDefined(),
+    )
   })
 })

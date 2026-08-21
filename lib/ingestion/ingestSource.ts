@@ -1,9 +1,7 @@
 import { readStoredPdf } from '@/lib/blob/uploadedPdfStore'
 import {
   createFileSearchStore,
-  deleteDocumentFromFileSearchStore,
   deleteFileSearchStore,
-  findDocumentsDisplayedAs,
   uploadDocumentToFileSearchStore,
 } from '@/lib/gemini/fileSearchStore'
 import {
@@ -14,6 +12,7 @@ import {
   startIngestingSource,
   type SourceToIngest,
 } from '@/lib/notebooks/notebookStore'
+import { removeSourceFromFileSearchStore } from '@/lib/sources/removeSourceFromFileSearchStore'
 import { awaitIndexedDocument } from './indexedDocument'
 import type { IngestionMessage } from './ingestionQueue'
 
@@ -87,7 +86,9 @@ export async function ingestSource(
 
     indexedInto = storeName
 
-    await during('clearingAnEarlierAttempt', () => clearEarlierAttemptsAt(storeName, sourceId))
+    await during('clearingAnEarlierAttempt', () =>
+      removeSourceFromFileSearchStore(storeName, sourceId),
+    )
 
     await during('uploading', () =>
       uploadDocumentToFileSearchStore(storeName, { displayName: sourceId, contents }),
@@ -95,7 +96,9 @@ export async function ingestSource(
 
     const documentName = await during('indexing', () => awaitIndexedDocument(storeName, sourceId))
 
-    await recordSourceIndexed(ownerId, sourceId, documentName)
+    if (!(await recordSourceIndexed(ownerId, sourceId, documentName))) {
+      await discardTheDocumentOfADeletedSource(storeName, sourceId)
+    }
   } catch (failure) {
     if (delivery.deliveryCount < DELIVERIES_BEFORE_INGESTION_IS_ABANDONED) {
       throw failure
@@ -104,6 +107,24 @@ export async function ingestSource(
     await giveUpOnSource(ownerId, sourceId, indexedInto, failure)
   }
 }
+
+/**
+ * Takes back out what this delivery indexed for a source that has since been deleted.
+ *
+ * A deletion removes what the store holds and then the row, so one that ran while this delivery
+ * was working looked in the store before this upload put anything there - and the row it took
+ * away is the only thing that would ever have pointed at the document. Nobody else will find it,
+ * and the retrieval it would go on grounding answers with is exactly what the reader deleted the
+ * source to stop.
+ *
+ * Its own failure is swallowed because there is nothing left to report it against: the source is
+ * gone, so there is no row to mark and nothing a redelivery could do but find the source gone
+ * again. The price is a document nobody will reach, which is why it is said out loud.
+ */
+const discardTheDocumentOfADeletedSource = (storeName: string, sourceId: string) =>
+  removeSourceFromFileSearchStore(storeName, sourceId).catch((refusal: unknown) => {
+    console.warn(`the search index kept what it held of the deleted source ${sourceId}`, refusal)
+  })
 
 /**
  * Writes off a source whose deliveries are spent, which is the one path that ends without the
@@ -124,7 +145,7 @@ async function giveUpOnSource(
     // Swallowed rather than thrown: throwing would ask for the message again, which is exactly
     // what a spent delivery must not do, and it would trade a document nobody can see for a
     // source stuck at `INDEXING` for good.
-    await clearEarlierAttemptsAt(indexedInto, sourceId).catch((refusal: unknown) => {
+    await removeSourceFromFileSearchStore(indexedInto, sourceId).catch((refusal: unknown) => {
       console.warn(`the search index kept what it held of the source ${sourceId}`, refusal)
     })
   }
@@ -184,16 +205,6 @@ const discardFileSearchStore = (storeName: string) =>
   deleteFileSearchStore(storeName).catch((refusal: unknown) => {
     console.warn(`the File Search store ${storeName} was left behind`, refusal)
   })
-
-/**
- * Removes whatever an earlier delivery left in the store under this source's name - a document
- * that was uploaded but never recorded, or one the store gave up on part way through.
- */
-async function clearEarlierAttemptsAt(storeName: string, sourceId: string): Promise<void> {
-  for (const document of await findDocumentsDisplayedAs(storeName, sourceId)) {
-    await deleteDocumentFromFileSearchStore(document.name)
-  }
-}
 
 /**
  * What is uploaded: for a pasted source the body kept on the row, and for an uploaded one the

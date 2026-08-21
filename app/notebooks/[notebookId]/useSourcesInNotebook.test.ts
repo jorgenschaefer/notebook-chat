@@ -64,12 +64,12 @@ describe('a source that is still on its way in', () => {
     })
     const watched = watch([source('Aqueduct maintenance', 'INDEXING')])
 
-    expect(shown(watched.result.current)).toEqual([['Aqueduct maintenance', 'INDEXING']])
+    expect(shown(watched.result.current.sources)).toEqual([['Aqueduct maintenance', 'INDEXING']])
 
     await aCoupleOfSecondsPass()
 
     expect(getSourcesInNotebookFromBrowserStub).toHaveBeenCalledWith('aqueducts')
-    expect(shown(watched.result.current)).toEqual([['Aqueduct maintenance', 'READY']])
+    expect(shown(watched.result.current.sources)).toEqual([['Aqueduct maintenance', 'READY']])
   })
 
   it('is asked after again and again for as long as it is still on its way', async () => {
@@ -113,7 +113,7 @@ describe('a source that is still on its way in', () => {
     await aCoupleOfSecondsPass()
 
     expect(getSourcesInNotebookFromBrowserStub).toHaveBeenCalledTimes(1)
-    expect(shown(watched.result.current)).toEqual([['Aqueduct maintenance', 'INDEXING']])
+    expect(shown(watched.result.current.sources)).toEqual([['Aqueduct maintenance', 'INDEXING']])
   })
 
   it('is asked after again once a new list arrives, refused though the last one was', async () => {
@@ -144,7 +144,7 @@ describe('a source that is still on its way in', () => {
 
     await aCoupleOfSecondsPass()
 
-    expect(shown(watched.result.current)).toEqual([['Aqueduct maintenance', 'INDEXING']])
+    expect(shown(watched.result.current.sources)).toEqual([['Aqueduct maintenance', 'INDEXING']])
   })
 })
 
@@ -229,7 +229,7 @@ describe('a question left unanswered while the reader carries on', () => {
     // of it: the reader would watch a source they just added disappear for a couple of seconds.
     await answerIt({ answered: true, sources: [source('Aqueduct maintenance', 'INDEXING')] })
 
-    expect(shown(watched.result.current)).toEqual([
+    expect(shown(watched.result.current.sources)).toEqual([
       ['Aqueduct maintenance', 'INDEXING'],
       ['Arch construction', 'PENDING'],
     ])
@@ -246,7 +246,7 @@ describe('a source added to a notebook whose sources had all arrived', () => {
       sources: [source('Aqueduct maintenance', 'READY'), source('Arch construction', 'PENDING')],
     })
 
-    expect(shown(watched.result.current)).toEqual([
+    expect(shown(watched.result.current.sources)).toEqual([
       ['Aqueduct maintenance', 'READY'],
       ['Arch construction', 'PENDING'],
     ])
@@ -254,5 +254,38 @@ describe('a source added to a notebook whose sources had all arrived', () => {
     await aCoupleOfSecondsPass()
 
     expect(getSourcesInNotebookFromBrowserStub).toHaveBeenCalledWith('aqueducts')
+  })
+})
+
+describe('a source deleted from the notebook', () => {
+  it('is taken off the list, the page never having been opened again', () => {
+    const watched = watch([
+      source('Aqueduct maintenance', 'READY'),
+      source('Arch construction', 'READY'),
+    ])
+
+    act(() => {
+      watched.result.current.forgetDeletedSource('arch-construction')
+    })
+
+    expect(shown(watched.result.current.sources)).toEqual([['Aqueduct maintenance', 'READY']])
+  })
+
+  it('leaves the rest of the list watching, one of them being still on its way in', async () => {
+    getSourcesInNotebookFromBrowserStub.mockResolvedValue({
+      answered: true,
+      sources: [source('Aqueduct maintenance', 'READY')],
+    })
+    const watched = watch([
+      source('Aqueduct maintenance', 'INDEXING'),
+      source('Arch construction', 'FAILED'),
+    ])
+
+    act(() => {
+      watched.result.current.forgetDeletedSource('arch-construction')
+    })
+    await aCoupleOfSecondsPass()
+
+    expect(shown(watched.result.current.sources)).toEqual([['Aqueduct maintenance', 'READY']])
   })
 })

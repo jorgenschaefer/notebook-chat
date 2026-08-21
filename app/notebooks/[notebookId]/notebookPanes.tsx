@@ -12,7 +12,8 @@ import { useSourcesInNotebook } from './useSourcesInNotebook'
  * They are here together because one watch of the notebook's sources answers both of them. The
  * list shows how far each source has got, and the composer is only open once one of them is
  * ready to be questioned - so a reader who has just watched their first source settle can ask
- * something of it, rather than being left with a dead composer until they reload the page.
+ * something of it, rather than being left with a dead composer until they reload the page. The
+ * same holds the other way: deleting the last ready source shuts the composer where it stands.
  */
 export function NotebookPanes({
   notebookId,
@@ -23,7 +24,7 @@ export function NotebookPanes({
   sources: ListedSource[]
   conversation: ConversationTurn[]
 }) {
-  const shown = useSourcesInNotebook(notebookId, sources)
+  const { sources: shown, forgetDeletedSource } = useSourcesInNotebook(notebookId, sources)
 
   return (
     <>
@@ -34,7 +35,7 @@ export function NotebookPanes({
           </h2>
           <AddSourceDialog notebookId={notebookId} />
         </div>
-        <SourceList sources={shown} />
+        <SourceList sources={shown} onSourceDeleted={forgetDeletedSource} />
       </section>
       <section
         aria-labelledby="conversation"

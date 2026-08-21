@@ -5,6 +5,13 @@ import type { ListedSource } from '@/lib/notebooks/notebookStore'
 import { isStillOnItsWay } from '@/lib/sources/sourceStatus'
 import { getSourcesInNotebookFromBrowser } from './getSourcesInNotebookFromBrowser'
 
+/** A notebook's sources as they are being shown, and the one change a reader makes to them. */
+export interface WatchedSources {
+  sources: ListedSource[]
+  /** That source is gone from the notebook, so it goes from the list without being asked after. */
+  forgetDeletedSource: (sourceId: string) => void
+}
+
 /**
  * How long a reader waits between one answer about a notebook's sources and the next question.
  * Short enough that a source arriving is watched rather than waited for, and long enough that
@@ -14,7 +21,7 @@ const BETWEEN_AN_ANSWER_AND_THE_NEXT_QUESTION_MS = 2000
 
 /**
  * A notebook's sources as they arrive: the list the server rendered, kept up to date by asking
- * after it while any source is still on its way in.
+ * after it while any source is still on its way in, and by being told when one is deleted.
  *
  * The asking stops when there is nothing left to wait for, and when there is nobody left to ask -
  * a reader whose session is over, or a notebook that has gone, will not be answered by trying
@@ -25,7 +32,7 @@ const BETWEEN_AN_ANSWER_AND_THE_NEXT_QUESTION_MS = 2000
 export function useSourcesInNotebook(
   notebookId: string,
   asTheServerRenderedThem: ListedSource[],
-): ListedSource[] {
+): WatchedSources {
   const [sources, setSources] = useState(asTheServerRenderedThem)
   const [rendered, setRendered] = useState(asTheServerRenderedThem)
 
@@ -67,5 +74,9 @@ export function useSourcesInNotebook(
     }
   }, [notebookId, sources])
 
-  return sources
+  return {
+    sources,
+    forgetDeletedSource: (sourceId) =>
+      setSources((shown) => shown.filter(({ id }) => id !== sourceId)),
+  }
 }

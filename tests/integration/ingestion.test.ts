@@ -17,6 +17,7 @@ import {
   claimFileSearchStoreForNotebook,
   createNotebookOwnedBy,
   createSourceInNotebookOwnedBy,
+  deleteSourceOwnedBy,
   getNotebookOwnedBy,
   getSourceToIngestOwnedBy,
   recordSourceIndexed,
@@ -64,21 +65,7 @@ function pretendTheStoreWorks(): void {
     stores.delete(storeName)
   })
 
-  vi.mocked(uploadDocumentToFileSearchStore).mockImplementation(
-    async (storeName: string, document: DocumentToIndex) => {
-      const documents = stores.get(storeName)
-
-      if (!documents) throw new Error(`there is no store called ${storeName}`)
-
-      documents.push({
-        name: `${storeName}/documents/${document.displayName}-${documents.length}`,
-        state: indexingEndsWith,
-        displayName: document.displayName,
-        text: await document.contents.text(),
-        contentType: document.contents.type,
-      })
-    },
-  )
+  vi.mocked(uploadDocumentToFileSearchStore).mockImplementation(uploadIntoTheStore)
 
   vi.mocked(findDocumentsDisplayedAs).mockImplementation(async (storeName, displayName) =>
     (stores.get(storeName) ?? []).filter((document) => document.displayName === displayName),
@@ -90,6 +77,21 @@ function pretendTheStoreWorks(): void {
 
       if (at >= 0) documents.splice(at, 1)
     }
+  })
+}
+
+/** What the pretend store does with a document, on its own so a test can do it and then more. */
+async function uploadIntoTheStore(storeName: string, document: DocumentToIndex): Promise<void> {
+  const documents = stores.get(storeName)
+
+  if (!documents) throw new Error(`there is no store called ${storeName}`)
+
+  documents.push({
+    name: `${storeName}/documents/${document.displayName}-${documents.length}`,
+    state: indexingEndsWith,
+    displayName: document.displayName,
+    text: await document.contents.text(),
+    contentType: document.contents.type,
   })
 }
 
@@ -624,5 +626,31 @@ describe('a source already recorded as ready', () => {
       status: 'READY',
       geminiDocumentName: 'fileSearchStores/elsewhere/documents/already',
     })
+  })
+})
+
+describe('a source deleted while the consumer was working on it', () => {
+  it('leaves nothing indexed behind, its own deletion having looked before this landed', async () => {
+    // The deletion looks in the store, finds nothing there yet, and takes the row - all in the
+    // moment between this upload being accepted and the document appearing under it.
+    vi.mocked(uploadDocumentToFileSearchStore).mockImplementationOnce(async (storeName, document) => {
+      await uploadIntoTheStore(storeName, document)
+      await deleteSourceOwnedBy(owner, sourceId)
+    })
+
+    await deliver()
+
+    expect(everythingIndexed()).toEqual([])
+  })
+
+  it('is not resurrected as a row, the source having been deleted for good', async () => {
+    vi.mocked(uploadDocumentToFileSearchStore).mockImplementationOnce(async (storeName, document) => {
+      await uploadIntoTheStore(storeName, document)
+      await deleteSourceOwnedBy(owner, sourceId)
+    })
+
+    await deliver()
+
+    expect(await theSource()).toBeNull()
   })
 })
