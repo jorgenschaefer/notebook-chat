@@ -1,6 +1,6 @@
 ---
 id: 08
-status: todo
+status: done
 depends_on: [07]
 spec: ../notebooklm-mvp.md
 spec_hash: 6ff7fff9bec6
@@ -51,3 +51,25 @@ spec_hash: 6ff7fff9bec6
 - C-10's timeout behaviour is pinned with a stubbed slow call surfacing a retryable error; the real latency number is ticket 13's to measure and record.
 - **US-8.3 cannot be pinned against a stub.** Whether the model declines an unanswerable question is a property of Gemini, not of this code, and a stub returns whatever the test author writes. Pin what this code controls: assert the grounding clause is present in the composed system instruction, and note in the ticket's `Record` that the behavioural half is observed during ticket 13's walk-through. Do not write a stub test that asserts the stub.
 - **C-9 has two halves and both are testable here.** Assert the untrusted-data clause is present, *and* assert that the composed request carries no source content - no `textBody`, no citation text from an earlier turn. The second is the half that can regress: `textBody` is on the row and within easy reach of a later change that means well.
+
+## Record
+**Commit:** e7b63de
+
+**Decisions:**
+- A question is capped at 2,000 characters and refused when it carries a NUL byte; the spec set no bound and the ceiling is invented here - long enough for a question quoting the passage it is about, short enough that the question is never why a conversation stops fitting in one call - `lib/chat/askedQuestion.ts:7`.
+- Both turns of an exchange are stamped with the one moment it was written rather than with the moments they were said, and the conversation is ordered by that moment and then by author. Rejected stamping each turn as it happened: two questions asked at once from two tabs are answered seconds apart, so the pairs would interleave into two questions followed by two answers - `lib/notebooks/notebookStore.ts:432`.
+- An attempt against the hourly allowance is given back when nothing left this application (an unknown notebook, a notebook with nothing indexed) and kept when the model was reached and failed. The spec is silent; a call that was made was paid for whether or not an answer came back - `lib/chat/answerQuestionAboutNotebook.ts:78`.
+- A notebook with nothing ready to answer from is refused `409`, following the structural refusal a full notebook already gets, and a model that did not answer is `503`. The spec names neither status - `app/api/notebooks/[notebookId]/chat/route.ts:60`.
+- Three deadlines rather than the two the spec names: the model call is abandoned at 50 seconds, inside the composer's 55 and the route's 60. Without it a generation finishing at 57 seconds would write an exchange into a conversation whose owner had already been told the answer never arrived - `lib/gemini/groundedAnswer.ts:18`.
+- The answer text is taken from the SDK's own accessor, which concatenates the parts carrying text and leaves out the model's thinking. Rejected assembling it here, which would be a second implementation of the same rule - `lib/gemini/groundedAnswer.ts:56`.
+- The source-list watch moved out of `SourceList` into a shared `NotebookPanes`, so the composer opens the moment a source becomes ready rather than at the next page load. Rejected a second watch inside the conversation pane, which would double the polling, and a refresh triggered from the list, which would make the source pane responsible for the other one - `app/notebooks/[notebookId]/notebookPanes.tsx:26`.
+- The rule that a Postgres text column cannot hold a NUL byte was lifted out of the pasted-source validator into `lib/text/storableText.ts`, rather than copied a second time for questions - `lib/text/storableText.ts:16`.
+- The conversation pane does not reconcile a later server render: what the server rendered is where it starts, and an exchange added there stays. Nothing else writes to a notebook's conversation yet, and a render answered from before the last exchange landed would take it off the screen. Ticket 10 clears a conversation and will have to decide how that reaches this pane - `app/notebooks/[notebookId]/conversation.tsx:24`.
+
+**Observed elsewhere:**
+- US-8.3's behavioural half - that the model declines a question the sources cannot answer rather than answering from general knowledge - is a property of Gemini and not of this code, so only the presence of the grounding clause in the composed system instruction is asserted here. The behaviour itself is observed during ticket 13's walk-through against the deployed application.
+
+**Unresolved:**
+- The order of a pair within its shared moment rests on `USER` being declared ahead of `ASSISTANT` in the schema's enum, since a Postgres enum sorts as it was declared. A review asked for an explicit per-exchange ordinal instead; left as it is, because the coupling is stated in both the schema and the query and pinned by a test, and a column carrying a number that is always nought or one is more machinery than the case has earned.
+- No test stubs a failure between the two writes of the pair, so removing the transaction around them would not turn the suite red. Reaching inside a Prisma interactive transaction to fail its second statement is a fixture the rest of the suite has no use for; the atomicity is stated where the transaction is opened.
+- A missing `GEMINI_CHAT_MODEL` reaches a reader as "the answer did not arrive" and still spends an attempt against their hourly allowance. Left as it is: the deployment is broken for everyone in that state, and telling a configuration error apart from a model that failed would mean a second error type crossing the adapter boundary for a case an operator sees in the log immediately.
