@@ -17,6 +17,18 @@ const deleteNotebookFromBrowserStub = vi.mocked(deleteNotebookFromBrowser)
 
 const notebook = { id: 'roman-aqueducts', title: 'Roman aqueducts' }
 
+/** The one page a deleted notebook leaves nothing behind on, and so the one a reader is moved off. */
+const theNotebooksOwnPage = `/notebooks/${notebook.id}`
+
+/**
+ * Puts the reader on a page. Where they are standing when the deletion lands is what decides
+ * whether it moves them, and a deletion outlives the dialog it was confirmed in - so a test says
+ * this both before confirming and again for wherever the reader went while it was out.
+ */
+function theReaderIsOn(page: string): void {
+  window.history.replaceState({}, '', page)
+}
+
 const renderTheMenu = () => render(<DeleteNotebookMenu notebook={notebook} />)
 
 /** The menu on the notebook itself, which is where everything that acts on it hangs. */
@@ -39,8 +51,25 @@ function confirmTheDeletion(): void {
   )
 }
 
+/**
+ * A deletion that has been asked for and not yet answered, so that a test can have it land after
+ * the reader has walked away from the dialog that asked for it.
+ */
+function aDeletionStillOut(): (removal: Removal) => void {
+  let answer: (removal: Removal) => void = () => {}
+
+  deleteNotebookFromBrowserStub.mockReturnValue(
+    new Promise((settle) => {
+      answer = settle
+    }),
+  )
+
+  return (removal) => answer(removal)
+}
+
 beforeEach(() => {
   standInForTheBrowsersModalDialogs()
+  theReaderIsOn(theNotebooksOwnPage)
   replace.mockReset()
   refresh.mockReset()
   deleteNotebookFromBrowserStub.mockReset()
@@ -147,12 +176,7 @@ describe('a notebook that has been deleted', () => {
   })
 
   it('takes its reader off it even when they walked away before it landed', async () => {
-    let itIsGone: (removal: Extract<Removal, { removed: true }>) => void = () => {}
-    deleteNotebookFromBrowserStub.mockReturnValue(
-      new Promise((settle) => {
-        itIsGone = settle
-      }),
-    )
+    const itIsGone = aDeletionStillOut()
     renderTheMenu()
 
     askToDelete()
@@ -167,6 +191,55 @@ describe('a notebook that has been deleted', () => {
     })
 
     expect(replace).toHaveBeenCalledWith('/notebooks')
+  })
+
+  it('moves nowhere the reader who deleted it from the list, that being where they already are', async () => {
+    theReaderIsOn('/notebooks')
+    renderTheMenu()
+
+    askToDelete()
+    confirmTheDeletion()
+
+    // The list is refreshed after the reader has been put wherever they belong, so waiting on it
+    // is waiting for the deletion to have landed and had its say about where that is.
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+    // The card is on the list rather than on the notebook's own page, so there is nothing here to
+    // take the reader off - the list loses the card without going anywhere.
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('is off the list all the same, nobody having to be there for it to have gone', async () => {
+    theReaderIsOn('/notebooks')
+    const itIsGone = aDeletionStillOut()
+    renderTheMenu()
+
+    askToDelete()
+    confirmTheDeletion()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    await act(async () => {
+      itIsGone({ removed: true })
+    })
+
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it('moves nobody who has gone on to another notebook since confirming it', async () => {
+    const itIsGone = aDeletionStillOut()
+    renderTheMenu()
+
+    askToDelete()
+    confirmTheDeletion()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    // Off the notebook they deleted and into another one while the deletion is still out: what
+    // they are reading now has nothing to do with the notebook that went.
+    theReaderIsOn('/notebooks/carthaginian-harbours')
+
+    await act(async () => {
+      itIsGone({ removed: true })
+    })
+
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('says the deletion is under way, and takes no second press while it is', async () => {
@@ -263,12 +336,7 @@ describe('a notebook the server would not delete', () => {
   })
 
   it('opens on a fresh dialog, rather than on a refusal from an attempt that was walked away from', async () => {
-    let refuse: (refusal: Extract<Removal, { removed: false }>) => void = () => {}
-    deleteNotebookFromBrowserStub.mockReturnValue(
-      new Promise((settle) => {
-        refuse = settle
-      }),
-    )
+    const refuse = aDeletionStillOut()
     renderTheMenu()
 
     askToDelete()

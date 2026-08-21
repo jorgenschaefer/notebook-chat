@@ -10,10 +10,10 @@ import { useConfirmedRemoval } from './useConfirmedRemoval'
  * What can be done to one whole notebook, which is deleting it - offered wherever a notebook is
  * named, on its card in the list and beside its title while it is open.
  *
- * A reader whose notebook is gone is put on the list of notebooks whichever of the two they
- * pressed in. On the list that is where they already are and the cards are rendered afresh
- * without this one; on the notebook itself it is the only place left to be, the page they were
- * reading having nothing behind it any more.
+ * A reader left on the deleted notebook's own page is put on the list of notebooks, that page
+ * having nothing behind it any more. A reader anywhere else is not moved: the deletion outlives
+ * the dialog it was confirmed in, and by the time it lands they may be reading something that has
+ * nothing to do with the notebook that went.
  */
 export function DeleteNotebookMenu({ notebook }: { notebook: { id: string; title: string } }) {
   const router = useRouter()
@@ -22,14 +22,19 @@ export function DeleteNotebookMenu({ notebook }: { notebook: { id: string; title
       const removal = await deleteNotebookFromBrowser(id)
 
       if (removal.removed) {
-        // The notebook is gone whoever stayed to watch it go, so the reader is taken off it
-        // either way: what is on the screen is a notebook that no longer exists.
+        // Where the reader is, read as the deletion lands rather than where they were when they
+        // asked for it: nothing calls a deletion back, so it outlives the dialog it was confirmed
+        // in and often the menu that asked for it. The browser knows where the reader ended up; a
+        // component that has since unmounted does not.
         //
         // Replaced rather than pushed, so that the notebook that has just gone is not somewhere
-        // Back returns to - and so that a reader deleting from the list stays where they are.
-        router.replace('/notebooks')
+        // Back returns to.
+        if (window.location.pathname === `/notebooks/${id}`) {
+          router.replace('/notebooks')
+        }
+
         // The list is rendered on the server for whoever the cookie names, so the cached render
-        // holding this notebook goes with it.
+        // holding this notebook goes with it - whether or not anybody stayed to watch it go.
         router.refresh()
       }
 
