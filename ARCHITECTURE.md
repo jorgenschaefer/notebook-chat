@@ -68,9 +68,9 @@ store. Retrieval happens inside Gemini; this application never holds a retrieved
 generation.
 
 **The pipeline.** `.github/workflows/deploy.yml` on a push to `main`, in a fixed order: build,
-then create a throwaway Neon branch database, migrate it, run the suite against it, drop it, then
-— only on a green suite — `vercel deploy --prebuilt --prod` of the artefact the suite ran
-against, then migrate production. Vercel's own Git deploys are off, so the workflow is the only
+then migrate a Postgres service container standing beside the runner and run the suite against
+it, then — only on a green suite — `vercel deploy --prebuilt --prod` of the artefact the suite
+ran against, then migrate production. Vercel's own Git deploys are off, so the workflow is the only
 thing that ships. Seeding the two accounts is a hand-run deploy step, deliberately not a build
 command.
 
@@ -256,10 +256,11 @@ says so explicitly, and no source content is ever placed in the prompt by this a
 **6. CI → production.** The credentials the *application* reads are stored write-only in Vercel,
 so neither the dashboard, `vercel env ls`, `vercel pull`, nor a leaked project token can read them
 back. The pipeline holds its own copy of exactly one of them — `DIRECT_DATABASE_URL`, to migrate.
-It does hold two credentials of its own besides: a Vercel token, which can deploy, and a Neon API
-key, which with the project id can create and read branches of the production project. Those
-are the pipeline's blast radius, and they are the reason the workflow is the only thing that
-deploys.
+It does hold one credential of its own besides: a Vercel token, which can deploy. That, with the
+migration string, is the pipeline's blast radius, and it is the reason the workflow is the only
+thing that deploys. Its test database is a service container on the runner's loopback address,
+holding a password anyone can read here, because nothing outside the runner can reach it and it
+is destroyed when the job ends.
 
 `tests/integration/clientSecrets.test.ts` greps the built client bundle for each credential by
 name — bar the two the Blob SDK ships the *name* of on a branch a client upload never takes,
@@ -337,6 +338,16 @@ alternative for the first, holding a database transaction across an external cal
 
 **No account deletion.** Notebooks can be deleted; the account behind them cannot — see
 `README.md`, "No password reset, no email verification, no account deletion."
+
+**CI's database is not shaped like production's, in two ways that can hide a fault.** It is an
+empty database rather than a copy of production, so a migration that only fails on existing rows
+— a `NOT NULL` column with no default, say — passes the suite and fails at the pipeline's last
+step, once the new code is already live. And it is a direct connection rather than Neon's
+transaction pooler, so nothing in CI exercises the interactive transaction in
+`createSourceInNotebookOwnedBy` through PgBouncer, which is the shape most likely to behave
+differently there. Both were accepted knowingly: the suite is a chain of database round trips,
+and a database in another region than the runner cost roughly a seventh of a second on each one,
+which turned twenty-five seconds of tests into over fifteen minutes and timed out whole files.
 
 ## At 100× load
 

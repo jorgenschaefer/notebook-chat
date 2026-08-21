@@ -15,13 +15,33 @@ permissions:
 env:
   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
   VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-  TEST_DATABASE_BRANCH: ci-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   deploy:
     name: Build, test, deploy, migrate
     runs-on: ubuntu-latest
     timeout-minutes: 20
+
+    # Beside the runner rather than across the Atlantic: the suite is a chain of round trips, and
+    # a database in another region cost roughly a seventh of a second on each one. The same 294
+    # tests take about 25 seconds against this service and took over fifteen minutes against a
+    # remote database. The version tracks production, which is what the migrations are written
+    # for. Written out in full at each step below rather than held in one variable: what the
+    # suite connects to is the thing worth reading off the step, and `deployWorkflow.test.ts`
+    # asserts it there.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: notebook_chat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@v7
@@ -49,41 +69,19 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
-      # A backstop for the drop step below, which is allowed to fail: Neon removes the branch on
-      # its own if the workflow never gets to.
-      - name: Choose when the throwaway database expires
-        id: test_database_expiry
-        run: echo "at=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-
-      - name: Create a throwaway database for this run
-        id: test_database
-        uses: neondatabase/create-branch-action@6.3.1
-        with:
-          project_id: ${{ secrets.NEON_PROJECT_ID }}
-          branch_name: ${{ env.TEST_DATABASE_BRANCH }}
-          api_key: ${{ secrets.NEON_API_KEY }}
-          expires_at: ${{ steps.test_database_expiry.outputs.at }}
-
+      # An empty database, migrated: no file in the suite reads a row it did not write, and the
+      # one test that needs seeded accounts runs the seed script itself with credentials of its
+      # own. The cost is that a migration meets no production data until the last step below.
       - name: Migrate the throwaway database
         run: npm run migrate
         env:
-          DIRECT_DATABASE_URL: ${{ steps.test_database.outputs.db_url }}
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/notebook_chat_test
 
       - name: Typecheck, lint and run the suite
         run: npm run check
         env:
-          DATABASE_URL: ${{ steps.test_database.outputs.db_url_pooled }}
-          DIRECT_DATABASE_URL: ${{ steps.test_database.outputs.db_url }}
-
-      # Housekeeping must not decide whether a green commit ships, so a failure here is a warning.
-      - name: Drop the throwaway database
-        if: always()
-        continue-on-error: true
-        uses: neondatabase/delete-branch-action@v3.2.1
-        with:
-          project_id: ${{ secrets.NEON_PROJECT_ID }}
-          branch: ${{ env.TEST_DATABASE_BRANCH }}
-          api_key: ${{ secrets.NEON_API_KEY }}
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/notebook_chat_test
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/notebook_chat_test
 
       # Everything below runs only on a green suite: a failed step above leaves the job failed,
       # and these steps carry no `if`, so GitHub skips them.

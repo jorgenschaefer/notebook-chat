@@ -14,6 +14,7 @@ interface WorkflowStep {
 
 interface WorkflowJob {
   steps?: WorkflowStep[]
+  services?: Record<string, { image?: string }>
   'continue-on-error'?: unknown
 }
 
@@ -59,32 +60,24 @@ const suite = steps.findIndex(runsTheSuite)
 const deploy = steps.findIndex(deploysToProduction)
 const productionMigration = steps.findIndex(migratesProduction)
 
-const createsTheThrowawayDatabase = (step: WorkflowStep) =>
-  step.uses?.includes('neondatabase/create-branch-action') ?? false
+// The suite's database is a service container of the gate job, which the runner reaches over the
+// loopback address and nothing outside the runner can reach at all.
+const services = Object.values(gate?.services ?? {})
 
-// `${{ steps.<id>.outputs.<name> }}`: the id is what binds a value to the step that produced it,
-// where the display name beside it is only prose.
-const stepOutputSource = (value: string | undefined) =>
-  value?.match(/steps\.([\w-]+)\.outputs\./)?.[1] ?? null
+const throwawayDatabaseService = services.some(({ image }) => image?.startsWith('postgres:') ?? false)
+
+const ON_THE_RUNNER = /@(localhost|127\.0\.0\.1)[:/]/
 
 const suiteConnectionStrings = (['DATABASE_URL', 'DIRECT_DATABASE_URL'] as const).map((variable) => {
   const value = steps[suite]?.env?.[variable]
 
-  return { variable, value, sourceStep: stepOutputSource(value) }
+  return { variable, value, onTheRunner: ON_THE_RUNNER.test(value ?? '') }
 })
 
 // Reported instead of the bare name, since the three ways of losing the guarantee below would
 // otherwise print the same two names and leave the workflow's actual value out of the report.
 const asAssignment = ({ variable, value }: { variable: string; value?: string }) =>
   `${variable}: ${value ?? '(unset)'}`
-
-// A connection string is only the throwaway one if the step it names is the step that created the
-// database, and that step has already run by the time the suite does.
-const producedByTheThrowawayDatabase = (stepId: string | null) => {
-  const producer = steps.findIndex((step) => step.id === stepId)
-
-  return producer !== -1 && producer < suite && createsTheThrowawayDatabase(steps[producer])
-}
 
 describe('the deploy workflow', () => {
   it('names a suite, a deploy and a production migration, without which every assertion over their order holds vacuously', () => {
@@ -133,18 +126,20 @@ describe('the deploy workflow', () => {
     expect(gate?.['continue-on-error'] ?? false).toBe(false)
   })
 
-  it('hands the suite both of its connection strings from a step of this workflow, without which every assertion over that step holds vacuously', () => {
+  it('hands the suite both of its connection strings, without which every assertion over them holds vacuously', () => {
     expect(
-      suiteConnectionStrings.filter(({ sourceStep }) => sourceStep === null).map(asAssignment),
+      suiteConnectionStrings.filter(({ value }) => value === undefined).map(asAssignment),
     ).toEqual([])
   })
 
-  it('creates the database those strings come from in a step of its own, which runs before the suite', () => {
+  it('points both of them at a database on the runner, which is the throwaway one', () => {
     expect(
-      suiteConnectionStrings
-        .filter(({ sourceStep }) => !producedByTheThrowawayDatabase(sourceStep))
-        .map(asAssignment),
+      suiteConnectionStrings.filter(({ onTheRunner }) => !onTheRunner).map(asAssignment),
     ).toEqual([])
+  })
+
+  it('stands that database up as a service of the gate job, without which the strings reach nothing', () => {
+    expect(throwawayDatabaseService).toBe(true)
   })
 
   it('hands the suite no connection string from the repository secrets, which are production', () => {

@@ -62,8 +62,8 @@ const DEPLOYMENT_ENVIRONMENT = '.vercel/.env.production.local'
  * trap this avoids: that file lists every variable, but a sensitive one arrives as the literal
  * `[SENSITIVE]`. Grepping the bundle for that would pass every time and prove nothing.
  *
- * Be clear about how much this proves on its own: in the pipeline the value is the throwaway
- * database branch, which is created after the bundle is built and therefore cannot be inside it.
+ * Be clear about how much this proves on its own: in the pipeline the value points at the service
+ * container on the runner's loopback address, which no bundle has any reason to carry.
  * It keeps the machinery exercised and would catch this variable being inlined. The guarantee
  * that no *production* credential reached the artefact is the next test, which does not depend
  * on grepping for anything.

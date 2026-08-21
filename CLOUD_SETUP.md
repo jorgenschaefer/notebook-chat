@@ -13,7 +13,7 @@ only concerned with getting the accounts, the keys, and the wiring in place.
 | Provider | Gives you | Free tier enough? |
 | --- | --- | --- |
 | GitHub | The repository, and CI running the test suite | Yes |
-| Neon | Postgres, plus a throwaway branch database per CI run | Yes |
+| Neon | Postgres. CI stands up its own, so this is production only | Yes |
 | Google AI Studio | The Gemini API key: generation and File Search | Works, but see the Tier 1 note |
 | Vercel | Hosting, Blob storage, Queues | Hobby works for everything here |
 
@@ -26,8 +26,8 @@ scope, rate limits are Postgres counter rows, and Queues is part of Vercel.
 1. **GitHub first** — Vercel deploys from the repository, so it has to exist before the project.
 2. **Neon and Google AI Studio next** — they produce values the Vercel project needs at creation.
 3. **Vercel after those** — the project, then Blob, then the Queues trigger.
-4. **GitHub Actions last** — it needs the Neon API key from step 2 and the Vercel token from
-   step 4, and it is what performs the first deployment.
+4. **GitHub Actions last** — it needs the Vercel token from step 4 and the production
+   migration string from step 2, and it is what performs the first deployment.
 
 The one thing you cannot reorder: **the Blob store's access mode is fixed at creation and cannot
 be changed afterwards.** Create it private. A public store would put every uploaded PDF outside
@@ -38,7 +38,7 @@ the tenancy boundary C-1 claims, and the only fix is a new store.
 ## 1. GitHub
 
 1. Create the repository and push this code to `main`.
-2. Nothing else yet. Actions secrets come in step 5, once Neon can issue an API key.
+2. Nothing else yet. Actions secrets come in step 5, once there is a project to deploy to.
 
 Keep the repository private until you are ready to submit. The seeded account passwords are
 never committed (see step 6), but the deployed URL is public from the first deploy.
@@ -54,14 +54,12 @@ never committed (see step 6), but the deployed URL is public from the first depl
    invocation and exhaust a direct Postgres connection limit under load — with no visible
    failure until it fails all at once. This is the single most common way a Vercel-plus-Postgres
    deployment falls over.
-3. Create an API key: **Account settings → API keys → Create new API key**. Save it; it is shown
-   once. This is `NEON_API_KEY`, used only by CI to create and drop a branch database per test
-   run. The application never sees it.
-4. Note the project id from the project's settings — CI needs it as `NEON_PROJECT_ID`.
+3. Copy the **unpooled** string too — the same host without `-pooler`. This becomes
+   `DIRECT_DATABASE_URL`, which Prisma Migrate needs because it cannot run over a transaction
+   pooler.
 
-Steps 3 and 4 can be done for you by the [Neon GitHub
-integration](https://neon.com/docs/guides/neon-github-integration), which creates the API key and
-writes it into the repository's Actions secrets. Either way is fine.
+No API key, and no project id: CI stands its test database up on the runner rather than branching
+this project, so nothing outside your Vercel project ever reaches Neon.
 
 ## 3. Google AI Studio — the Gemini API key
 
@@ -148,8 +146,6 @@ per notebook, and the API key is the only credential involved.
    and a seed password under the twelve characters US-1.3 requires means the seed creates nothing —
    both bite much later than they are made.
 
-   `NEON_API_KEY` and `NEON_PROJECT_ID` belong only in GitHub; the application never reads them.
-
    **Credentials go in as `sensitive`, which is write-only.** The value is injected at build and
    at runtime, and nothing reads it back out — not the dashboard, not `vercel env ls`, not
    `vercel pull`, not a leaked project token. `vercel env add` defaults to sensitive for
@@ -216,11 +212,8 @@ depends on it and there is no synchronous fallback.
 
 ## 5. GitHub Actions
 
-Add these repository secrets under **Settings → Secrets and variables → Actions** (the Neon GitHub
-integration in step 2 may have added the first already):
+Add these repository secrets under **Settings → Secrets and variables → Actions**:
 
-- `NEON_API_KEY`
-- `NEON_PROJECT_ID`
 - `VERCEL_TOKEN` — **Account settings → Tokens** on Vercel. The scope must reach the project,
   which is owned by a *team*, so select that team in the Scope dropdown and then the project
   inside it. Copy the value straight into the secret rather than through an editor; a truncated
@@ -229,22 +222,25 @@ integration in step 2 may have added the first already):
 - `DIRECT_DATABASE_URL` — the pipeline migrates production with it, and cannot read Vercel's copy
   because that one is stored write-only. Take the commented production line from `.env`
 
-CI uses [`neondatabase/create-branch-action`](https://github.com/neondatabase/create-branch-action)
-to create a database branch per run, exports its connection string as `DATABASE_URL` for the
-test job, and deletes the branch afterwards. The order is fixed: **build, then test, then deploy,
-then migrate production.** The build comes first because C-4's test greps the production bundle,
-so the artefact has to exist before the suite runs; the deploy ships that same output only if the
-suite is green, which is the whole reason automatic deploys are off.
+CI runs the suite against a `postgres:18` service container standing beside the runner, migrated
+by the job before the tests start. The order is fixed: **build, then test, then deploy, then
+migrate production.** The build comes first because C-4's test greps the production bundle, so the
+artefact has to exist before the suite runs; the deploy ships that same output only if the suite
+is green, which is the whole reason automatic deploys are off.
 
-That branch is a copy-on-write clone of production, so it starts with production's schema and
-rows, and the run's own migrations are applied to it before the suite executes. Tests therefore
-run against this commit's schema, isolated from production, with no shared test database to
-pollute and no Docker service to start — but not against an empty database, so a test must scope
-itself to the rows it created rather than assuming a table starts empty.
+**Beside the runner, because distance is the whole cost.** The suite is a chain of database round
+trips, and GitHub's runners are in US East while a Neon project is wherever you created it. Against
+a database in `eu-central-1` each round trip cost roughly a seventh of a second, which stretched
+twenty-five seconds of tests to over fifteen minutes and timed whole files out at Vitest's
+five-second default. On the loopback address the same 294 tests finish in about twenty-five
+seconds. The container's password is in the workflow in plain sight: nothing outside the runner
+can reach it, and it is destroyed when the job ends.
 
-Not a schema-only branch, tempting as that looks: those copy table structure without rows, which
-empties `_prisma_migrations` while leaving its tables standing, so `prisma migrate deploy` would
-re-run every `CREATE TABLE` against a schema that already has them and fail.
+It starts empty, which the suite is written for — no file reads a row it did not write, and the
+one test that needs seeded accounts runs the seed script itself with credentials of its own. Two
+things that costs, both accepted knowingly and recorded in `ARCHITECTURE.md`'s **Residual risks**:
+a migration that only fails against existing rows is not caught until the pipeline's last step,
+and nothing exercises the pooled connection production actually uses.
 
 Gemini and Blob are stubbed at their client boundary in tests, so CI needs neither key.
 
@@ -282,7 +278,7 @@ would be an open door in front of a paid model API.
 
 Then check it where it counts: open the deployed URL, sign in as each of the two accounts, and
 sign out again. Type each email exactly as you set it, capitalisation included: an address is
-matched as stored, and a mistyped one is refused in the same words a wrong password is. Nothing in CI can do this for you — CI seeds a throwaway database and never
+matched as stored, and a mistyped one is refused in the same words a wrong password is. Nothing in CI can do this for you — CI seeds a database on the runner and never
 touches production — so a seed run that reported success against a database the deployment does
 not read would look exactly like a seed run that worked.
 
@@ -329,23 +325,32 @@ needs two things the unit layer does not: a production build on disk for the cli
 and a `DATABASE_URL` of its own.
 
 ```bash
-vercel build --prod                             # or `next build`, which covers all but the
-                                                # deployment-output check CI insists on
-npx neonctl branches create --name dev-$USER    # anything but production
-DATABASE_URL='<that branch, pooled>' DIRECT_DATABASE_URL='<that branch, unpooled>' npm run check
+vercel build --prod    # or `next build`, which covers all but the
+                       # deployment-output check CI insists on
+
+docker run -d --name notebook-chat-test -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=notebook_chat_test -p 5432:5432 postgres:18
+export DATABASE_URL='postgresql://postgres:postgres@localhost:5432/notebook_chat_test'
+export DIRECT_DATABASE_URL="$DATABASE_URL"
+npm run migrate && npm run check
 ```
 
-Give it a branch of your own, never the production string sitting in `.env.local`. The suite
-migrates nothing, but it asserts that every migration in the repository has been applied to the
-database it was handed — which is true of a branch you migrated and false of production until the
-pipeline's last step has run.
+A container is what CI uses, and the fastest thing to hand: the suite is a chain of round trips,
+so it finishes in about twenty-five seconds against loopback and took two and a half minutes
+against a Neon branch in the next country. A Neon branch of your own still works if you would
+rather not run Docker — `npx neonctl branches create --name dev-$USER`, then its pooled and
+unpooled strings — but never the production string sitting in `.env.local`.
+
+Either way, migrate it first. The suite migrates nothing, but it asserts that every migration in
+the repository has been applied to the database it was handed — which is true of a database you
+migrated and false of production until the pipeline's last step has run.
 
 ## Complete variable reference
 
 | Variable | Set by | Where |
 | --- | --- | --- |
 | `DATABASE_URL` | You, from Neon (pooled) | Vercel env |
-| `DIRECT_DATABASE_URL` | You, from Neon (unpooled) | Vercel env; CI reads it via `vercel pull` |
+| `DIRECT_DATABASE_URL` | You, from Neon (unpooled) | Vercel env, and a GitHub Actions secret: the pipeline migrates production with it and cannot read Vercel's write-only copy |
 | `GEMINI_API_KEY` | You, from AI Studio | Vercel env |
 | `GEMINI_CHAT_MODEL` | You | Vercel env |
 | `BLOB_READ_WRITE_TOKEN` | Created with the Blob store | Vercel env |
@@ -354,8 +359,6 @@ pipeline's last step has run.
 | `BLOB_WEBHOOK_PUBLIC_KEY` | Vercel, on connecting the store | Automatic |
 | `SEED_USER_A_EMAIL` / `_PASSWORD` | You (12+ chars) | Vercel env |
 | `SEED_USER_B_EMAIL` / `_PASSWORD` | You (12+ chars) | Vercel env |
-| `NEON_API_KEY` | You, from Neon | GitHub Actions secret |
-| `NEON_PROJECT_ID` | You, from Neon | GitHub Actions secret |
 | `VERCEL_TOKEN` | You, from Vercel account settings | GitHub Actions secret |
 | `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` | `.vercel/project.json` after `vercel link` | GitHub Actions secret |
 | Queues credentials | — | None. OIDC, automatic |
@@ -364,7 +367,7 @@ pipeline's last step has run.
 
 - [ ] Every credential's value is a sensible length, and the two database URLs came from `.env`'s commented production lines
 - [ ] Every credential reads `sensitive` in Vercel; `GEMINI_CHAT_MODEL` does not, because it is configuration
-- [ ] `NEON_API_KEY` and `NEON_PROJECT_ID` are GitHub secrets **only** — the application never sees them, so they do not belong in Vercel
+- [ ] `DIRECT_DATABASE_URL` is a GitHub Actions secret as well as a Vercel one — the pipeline cannot read Vercel's write-only copy
 - [ ] `vercel.json` carries `git.deploymentEnabled = false`; the Actions workflow is what deploys
 - [ ] A push to `main` deploys only after a green suite, and a failing test blocks it
 - [ ] The deployed URL loads

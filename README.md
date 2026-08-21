@@ -64,8 +64,8 @@ maintained by hand and is the only readable copy there is. `CLOUD_SETUP.md`'s **
 development** section covers both traps in full.
 
 Deployment is not a command you run. A push to `main` triggers `.github/workflows/deploy.yml`,
-which builds, runs the suite against a throwaway Neon branch, and deploys that same artefact only
-if the suite is green. Seeding is a deliberate hand-run step afterwards, not a build command.
+which builds, runs the suite against a Postgres service container on the runner, and deploys that
+same artefact only if the suite is green. Seeding is a deliberate hand-run step afterwards, not a build command.
 
 ## Running the tests
 
@@ -83,11 +83,22 @@ which reads like a broken suite rather than a missing variable.
 
 **The integration layer needs a real database of its own, and a production build on disk.** It
 drives the route handlers against Postgres, and it greps the built client bundle for credentials.
-`CLOUD_SETUP.md`'s **Running the suite** section has the exact recipe — a throwaway Neon branch
-and `vercel build --prod` — and is the copy of it to keep current. Never point
-it at production: the suite migrates nothing but asserts that every migration in the repository
-has already been applied, which is true of a branch you migrated and false of production until
-the pipeline's last step has run.
+Any migrated Postgres will do — it reads no row it did not write, and the one test that needs
+seeded accounts runs the seed script itself. A local container is the quickest, and is what CI
+uses:
+
+```bash
+docker run -d --name notebook-chat-test -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=notebook_chat_test -p 5432:5432 postgres:18
+export DATABASE_URL='postgresql://postgres:postgres@localhost:5432/notebook_chat_test'
+export DIRECT_DATABASE_URL="$DATABASE_URL"
+npm run migrate && npm run check
+```
+
+`CLOUD_SETUP.md`'s **Running the suite** section has the same recipe with the Neon alternative
+beside it, and is the copy to keep current. Never point it at production: the suite migrates
+nothing but asserts that every migration in the repository has already been applied, which is
+true of a database you migrated and false of production until the pipeline's last step has run.
 
 Gemini and Blob are stubbed at their client boundary, so neither key is needed anywhere.
 
@@ -115,9 +126,11 @@ and none reaches the browser.
 
 Vercel Queues needs no credential: it authenticates through the project's OIDC token, which Vercel
 populates automatically. There is deliberately no session secret either — the session token is 256
-bits of random, stored only as a SHA-256 hash, so nothing is signed and no key is needed. CI additionally holds a Neon API key, used to create and drop a branch database per test run, and
-a Vercel token with the org and project ids, used to build and deploy once the suite is green. The
-application never sees any of them.
+bits of random, stored only as a SHA-256 hash, so nothing is signed and no key is needed. CI needs
+no database credential of its own — it stands one up on the runner — and additionally holds a
+Vercel token with the org and project ids, used to build and deploy once the suite is green, and
+`DIRECT_DATABASE_URL`, used to migrate production as the last step. The application never sees
+either.
 
 ## Signing in
 
