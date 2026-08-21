@@ -40,9 +40,6 @@ export function NotebookPanes({
         aria-labelledby="conversation"
         className="flex min-h-0 flex-col gap-3 md:col-span-2"
       >
-        <h2 id="conversation" className="text-sm font-semibold tracking-tight">
-          Conversation
-        </h2>
         <Conversation
           notebookId={notebookId}
           conversation={conversation}

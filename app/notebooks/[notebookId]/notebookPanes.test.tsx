@@ -82,3 +82,15 @@ describe('the composer of a notebook whose first source is still on its way in',
     expect(composer()).toHaveProperty('disabled', false)
   })
 })
+
+describe('the two panes a notebook is read in', () => {
+  // The conversation's heading is rendered by the conversation itself, where what hangs off it
+  // acts on the turns it holds, while the pane around it is named by that heading. Asserted
+  // here because the two are now in different files and only their meeting is visible.
+  it('are each named by their own heading, so a reader can tell which is which', () => {
+    renderPanes([source('Aqueduct maintenance', 'READY')])
+
+    expect(screen.getByRole('region', { name: 'Sources' })).toBeDefined()
+    expect(screen.getByRole('region', { name: 'Conversation' })).toBeDefined()
+  })
+})

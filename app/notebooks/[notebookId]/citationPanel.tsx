@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import type { NumberedCitation } from '@/lib/chat/citationMarkers'
 import { locateCitedPassageInSourceText, type CitedPassage } from '@/lib/chat/citedPassage'
 import type { Citation, StoredSourceText } from '@/lib/notebooks/notebookStore'
+import { useModalDialog } from '../useModalDialog'
 import { getSourceTextFromBrowser } from './getSourceTextFromBrowser'
 
 /**
@@ -23,18 +24,8 @@ export function CitationPanel({
   opened: NumberedCitation | null
   onClose: () => void
 }) {
-  const frame = useRef<HTMLDialogElement>(null)
+  const frame = useModalDialog(opened !== null)
   const named = useId()
-
-  // Opened as a modal rather than shown: it is the browser that then traps focus inside it, dims
-  // what is behind, and closes it on Escape, none of which is worth hand-rolling.
-  useEffect(() => {
-    if (opened) {
-      frame.current?.showModal()
-    } else {
-      frame.current?.close()
-    }
-  }, [opened])
 
   return (
     // Kept on the page whether it is open or not, so that closing it is the browser closing a

@@ -597,3 +597,44 @@ export async function recordAnsweredQuestionInNotebookOwnedBy(
     return [asked, answer]
   })
 }
+
+/**
+ * Takes a notebook's whole conversation away, and says whether there was a notebook to take one
+ * from - false when it is not this owner's, exactly as a made-up id would answer.
+ *
+ * This is the one removal there is for a message, and it takes the conversation at once: nothing
+ * here edits a turn or lifts one out of the middle. The citations hanging off those turns go
+ * with them, and the notebook's sources are no part of it - a conversation is cleared to be
+ * started again from the very same sources.
+ *
+ * The notebook is read before anything is deleted because the delete alone cannot tell the two
+ * empty outcomes apart: a notebook that is somebody else's and a conversation with nothing said
+ * in it both leave no rows removed, and only one of them is a notebook that is not there.
+ */
+export async function clearConversationInNotebookOwnedBy(
+  ownerId: string,
+  notebookId: string,
+): Promise<boolean> {
+  // Loudly, rather than by widening: a filter value that is not there is no filter at all in the
+  // query builder, so a missing id would take every message this owner has ever written down and
+  // report that the clearing went well.
+  if (!notebookId) {
+    throw new Error('a conversation cannot be cleared without the notebook holding it')
+  }
+
+  const notebook = await prisma.notebook.findFirst({
+    where: { id: notebookId, ownerId },
+    select: { id: true },
+  })
+
+  if (!notebook) {
+    return false
+  }
+
+  // Filtered by owner as every write here is, rather than resting on the read above having
+  // happened: this module's guarantee is that no query in it reaches another user's record, and
+  // it holds one query at a time rather than by way of the one before it.
+  await prisma.message.deleteMany({ where: { notebookId, notebook: { ownerId } } })
+
+  return true
+}

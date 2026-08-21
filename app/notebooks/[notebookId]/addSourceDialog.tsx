@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
+import { useModalDialog } from '../useModalDialog'
 import { PasteTextForm } from './pasteTextForm'
 import { UploadPdfForm } from './uploadPdfForm'
 
@@ -22,19 +23,9 @@ type KindOfSource = (typeof KINDS_OF_SOURCE)[number]['kind']
 export function AddSourceDialog({ notebookId }: { notebookId: string }) {
   const [open, setOpen] = useState(false)
   const [chosen, setChosen] = useState<KindOfSource>('pasteText')
-  const frame = useRef<HTMLDialogElement>(null)
+  const frame = useModalDialog(open)
   const named = useId()
   const panelOf = (kind: KindOfSource) => `${named}-${kind}`
-
-  // Opened as a modal rather than shown: it is the browser that then traps focus inside it, dims
-  // what is behind, and closes it on Escape, none of which is worth hand-rolling.
-  useEffect(() => {
-    if (open) {
-      frame.current?.showModal()
-    } else {
-      frame.current?.close()
-    }
-  }, [open])
 
   function close(): void {
     setOpen(false)

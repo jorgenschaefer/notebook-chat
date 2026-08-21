@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  clearConversationInNotebookOwnedBy,
   createNotebookOwnedBy,
   createSourceInNotebookOwnedBy,
   getConversationInNotebookOwnedBy,
   getNotebookToQuestionOwnedBy,
+  getSourcesInNotebookOwnedBy,
   recordAnsweredQuestionInNotebookOwnedBy,
   recordSourceIndexed,
   type ConversationTurn,
@@ -20,6 +22,19 @@ let notebookId = ''
 
 const askAndAnswer = (ownerId: string, inNotebook: string, question: string, answer: string) =>
   recordAnsweredQuestionInNotebookOwnedBy(ownerId, inNotebook, { question, answer, citations: [] })
+
+/** A source of the notebook, so that an answer has something of its own to be grounded in. */
+async function sourceCitedIn(inNotebook: string): Promise<string> {
+  const added = await createSourceInNotebookOwnedBy(owner, inNotebook, {
+    title: 'Aqueduct maintenance',
+    kind: 'TEXT',
+    textBody: 'The arches were laid in courses of tufa.',
+  })
+
+  if (!added.created) throw new Error('the notebook would not take a source')
+
+  return added.source.id
+}
 
 const saidBy = (turns: ConversationTurn[] | null) =>
   turns?.map(({ author, body }) => [author, body])
@@ -166,5 +181,81 @@ describe('a notebook a question is about to be put to', () => {
     const theirs = await createNotebookOwnedBy(anotherUser, 'Their notebook')
 
     expect(await getNotebookToQuestionOwnedBy(owner, theirs.id)).toBeNull()
+  })
+})
+
+describe('clearing a notebook’s conversation', () => {
+  it('takes every turn of it away, leaving a notebook with nothing said in it', async () => {
+    await askAndAnswer(owner, notebookId, 'Who built them?', 'Roman engineers.')
+
+    await clearConversationInNotebookOwnedBy(owner, notebookId)
+
+    expect(await getConversationInNotebookOwnedBy(owner, notebookId)).toEqual([])
+  })
+
+  it('takes the citations with the turns they hung off, leaving none behind', async () => {
+    const sourceId = await sourceCitedIn(notebookId)
+    await recordAnsweredQuestionInNotebookOwnedBy(owner, notebookId, {
+      question: 'What were they built of?',
+      answer: 'Of tufa, laid in courses.',
+      citations: [
+        { sourceId, pageNumber: null, citedText: 'courses of tufa', startIndex: 0, endIndex: 24 },
+      ],
+    })
+
+    expect(await prisma.citation.count({ where: { sourceId } })).toBe(1)
+
+    await clearConversationInNotebookOwnedBy(owner, notebookId)
+
+    expect(await prisma.citation.count({ where: { sourceId } })).toBe(0)
+  })
+
+  it('is the named notebook’s conversation alone, not everything its owner has ever asked', async () => {
+    const another = await createNotebookOwnedBy(owner, 'Roman roads')
+    await askAndAnswer(owner, notebookId, 'Who built them?', 'Roman engineers.')
+    await askAndAnswer(owner, another.id, 'How wide were they?', 'Around four metres.')
+
+    await clearConversationInNotebookOwnedBy(owner, notebookId)
+
+    expect(saidBy(await getConversationInNotebookOwnedBy(owner, another.id))).toEqual([
+      ['USER', 'How wide were they?'],
+      ['ASSISTANT', 'Around four metres.'],
+    ])
+  })
+
+  it('refuses to run at all without a notebook named, rather than emptying every one', async () => {
+    // A filter value that is not there is no filter at all in the query builder, so a missing id
+    // would otherwise widen the delete to every message its owner has ever written down - and
+    // answer that the clearing went well.
+    const another = await createNotebookOwnedBy(owner, 'Roman roads')
+    await askAndAnswer(owner, notebookId, 'Who built them?', 'Roman engineers.')
+    await askAndAnswer(owner, another.id, 'How wide were they?', 'Around four metres.')
+
+    await expect(
+      clearConversationInNotebookOwnedBy(owner, undefined as unknown as string),
+    ).rejects.toThrow()
+    expect(saidBy(await getConversationInNotebookOwnedBy(owner, notebookId))).toHaveLength(2)
+    expect(saidBy(await getConversationInNotebookOwnedBy(owner, another.id))).toHaveLength(2)
+  })
+
+  it('leaves the sources where they are, which is what the next question is answered from', async () => {
+    const sourceId = await sourceCitedIn(notebookId)
+    await askAndAnswer(owner, notebookId, 'Who built them?', 'Roman engineers.')
+
+    await clearConversationInNotebookOwnedBy(owner, notebookId)
+
+    expect(await getSourcesInNotebookOwnedBy(owner, notebookId)).toMatchObject([{ id: sourceId }])
+  })
+})
+
+describe('clearing the conversation of a notebook that is not the clearer’s', () => {
+  it('says there is no such notebook rather than whose it is, and clears nothing', async () => {
+    await askAndAnswer(owner, notebookId, 'Who built them?', 'Roman engineers.')
+
+    expect(await clearConversationInNotebookOwnedBy(anotherUser, notebookId)).toBe(false)
+    expect(saidBy(await getConversationInNotebookOwnedBy(owner, notebookId))).toEqual([
+      ['USER', 'Who built them?'],
+      ['ASSISTANT', 'Roman engineers.'],
+    ])
   })
 })

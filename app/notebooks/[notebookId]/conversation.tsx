@@ -1,11 +1,13 @@
 'use client'
 
-import { Fragment, useState, type FormEvent } from 'react'
+import { Fragment, useId, useRef, useState, type FormEvent } from 'react'
 import { A_SOURCE_IS_NEEDED_FIRST, readAskedQuestion } from '@/lib/chat/askedQuestion'
 import { placeCitationMarkersInAnswer, type NumberedCitation } from '@/lib/chat/citationMarkers'
 import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
+import { ConfirmDialog } from '../confirmDialog'
 import { askQuestionFromBrowser } from './askQuestionFromBrowser'
 import { CitationPanel } from './citationPanel'
+import { clearConversationFromBrowser } from './clearConversationFromBrowser'
 
 /**
  * A notebook's conversation and the composer beneath it.
@@ -35,13 +37,21 @@ export function Conversation({
   const [waitingOn, setWaitingOn] = useState<string | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [openedCitation, setOpenedCitation] = useState<NumberedCitation | null>(null)
+  const [clearingIsBeingConfirmed, setClearingIsBeingConfirmed] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [clearingRefusal, setClearingRefusal] = useState<string | null>(null)
+  // Which clearing the dialog on the screen is waiting on. Nothing calls back a request that is
+  // already out, so one the reader has left behind is told apart from the current one by this
+  // rather than acted on when it lands.
+  const clearingsBegun = useRef(0)
 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    // A notebook with nothing indexed in it has nothing to answer from, and a question already
-    // out is one to wait for rather than to send again.
-    if (!questionable || waitingOn) {
+    // A notebook with nothing indexed in it has nothing to answer from, a question already out
+    // is one to wait for rather than to send again, and a clearing on its way is one this
+    // exchange would be written down behind - into a conversation about to be emptied.
+    if (!questionable || waitingOn || clearing) {
       return
     }
 
@@ -73,8 +83,70 @@ export function Conversation({
     setQuestion('')
   }
 
+  async function clear() {
+    const thisClearing = (clearingsBegun.current += 1)
+
+    setClearing(true)
+    setClearingRefusal(null)
+
+    const cleared = await clearConversationFromBrowser(notebookId)
+
+    // The conversation is gone whoever stayed to watch it go, so it leaves the screen either
+    // way: what is shown is what the notebook holds, and it holds nothing now.
+    if (cleared.cleared) {
+      setTurns([])
+      // The composer's complaint about a question that never went is about the exchange this
+      // has just emptied, as far as anyone reading the pane can tell.
+      setRefusal(null)
+    }
+
+    // A clearing the reader left behind: whatever it has to say about itself belongs to a dialog
+    // that is no longer the one in front of them.
+    if (thisClearing !== clearingsBegun.current) {
+      return
+    }
+
+    setClearing(false)
+
+    // The dialog is left open on what went wrong, so the reader reads it where they pressed and
+    // can press again without finding their way back through the menu.
+    if (!cleared.cleared) {
+      setClearingRefusal(cleared.message)
+      return
+    }
+
+    stopConfirmingTheClearing()
+  }
+
+  /**
+   * The dialog is gone, however it went - the way out, Escape, or the clearing it asked for
+   * having happened. Whatever is still out is left behind here, so that it neither writes its
+   * refusal into the next dialog nor greets it already working, and nothing of this one is left
+   * for the next to open on.
+   */
+  function stopConfirmingTheClearing(): void {
+    clearingsBegun.current += 1
+    setClearing(false)
+    setClearingRefusal(null)
+    setClearingIsBeingConfirmed(false)
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {/* The header is the conversation's own rather than the pane's around it, because what
+          hangs off it acts on the turns this component holds. */}
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="conversation" className="text-sm font-semibold tracking-tight">
+          Conversation
+        </h2>
+        <ConversationActions
+          onClear={() => setClearingIsBeingConfirmed(true)}
+          // An exchange is written down when its answer arrives, so one still on its way is
+          // written after a clearing that overtakes it - and lands in the conversation the
+          // reader was just told had been emptied.
+          clearable={waitingOn === null}
+        />
+      </div>
       {/* Whatever is in it is spoken as it changes rather than only shown: an answer arriving is
           a change nobody pressed anything for at the moment it happens. The region wraps the
           empty state too, so that it is already in place when the first answer arrives - one
@@ -109,7 +181,7 @@ export function Conversation({
           <textarea
             rows={3}
             value={question}
-            disabled={!questionable || waitingOn !== null}
+            disabled={!questionable || waitingOn !== null || clearing}
             onChange={(typing) => setQuestion(typing.target.value)}
             placeholder="Ask a question about these sources."
             className="rounded-lg border px-3 py-2 font-normal disabled:opacity-60"
@@ -123,13 +195,95 @@ export function Conversation({
         )}
         <button
           type="submit"
-          disabled={!questionable || waitingOn !== null}
+          disabled={!questionable || waitingOn !== null || clearing}
           className="bg-primary text-primary-foreground self-end rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60"
         >
           Ask
         </button>
       </form>
       <CitationPanel opened={openedCitation} onClose={() => setOpenedCitation(null)} />
+      <ConfirmDialog
+        open={clearingIsBeingConfirmed}
+        title="Clear this conversation?"
+        whatWillBeRemoved="Every question and answer in this notebook will be removed, along with the citations on them. The notebook’s sources are kept, and you can ask about them again."
+        confirmLabel="Clear conversation"
+        confirming={clearing}
+        refusal={clearingRefusal}
+        onConfirm={clear}
+        onClose={stopConfirmingTheClearing}
+      />
+    </div>
+  )
+}
+
+/**
+ * What can be done to the conversation as a whole, which is the one thing there is: clearing it.
+ *
+ * An overflow menu rather than a button on the header, because clearing is destructive and a
+ * destructive action sitting in the open beside a composer is one that gets pressed by accident.
+ *
+ * A button that reveals another button, rather than the `menu` role and its item: that role
+ * promises arrow-key navigation and a focus the reader is moved into, and promising it without
+ * building it leaves a screen reader announcing a menu that does not behave like one. Ordinary
+ * buttons behave the way Tab and Enter already work.
+ */
+function ConversationActions({
+  onClear,
+  clearable,
+}: {
+  onClear: () => void
+  clearable: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const revealed = useId()
+
+  return (
+    <div
+      className="relative"
+      // Closed by leaving it, whether by Escape or by moving on to anything outside it, so a menu
+      // nobody is using is not left hanging over the conversation.
+      onKeyDown={(pressed) => {
+        if (pressed.key === 'Escape') setOpen(false)
+      }}
+      onBlur={(left) => {
+        if (!left.currentTarget.contains(left.relatedTarget)) setOpen(false)
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        aria-label="Conversation actions"
+        aria-expanded={open}
+        aria-controls={open ? revealed : undefined}
+        onClick={() => setOpen((shown) => !shown)}
+        className="text-muted-foreground rounded-lg border px-2 py-1 text-xs font-medium"
+      >
+        ⋯
+      </button>
+      {open && (
+        <div
+          id={revealed}
+          className="bg-background absolute right-0 z-10 mt-1 min-w-max rounded-lg border p-1 shadow-md"
+        >
+          <button
+            type="button"
+            disabled={!clearable}
+            // Focus is put back on the button that opened the menu before the item goes with it,
+            // so that the dialog opening next records the button as what it was opened from and
+            // hands focus back there when it closes. An item that unmounts first leaves the
+            // reader at the top of the document.
+            onClick={() => {
+              trigger.current?.focus()
+              setOpen(false)
+              onClear()
+            }}
+            className="text-destructive w-full rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-60"
+          >
+            Clear conversation
+          </button>
+        </div>
+      )}
     </div>
   )
 }

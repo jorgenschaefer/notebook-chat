@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAXIMUM_QUESTION_LENGTH } from '@/lib/chat/askedQuestion'
 import type { Citation, ConversationTurn } from '@/lib/notebooks/notebookStore'
 import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
 import { askQuestionFromBrowser } from './askQuestionFromBrowser'
+import { clearConversationFromBrowser } from './clearConversationFromBrowser'
 import { Conversation } from './conversation'
 
 vi.mock('./askQuestionFromBrowser', () => ({ askQuestionFromBrowser: vi.fn() }))
+vi.mock('./clearConversationFromBrowser', () => ({ clearConversationFromBrowser: vi.fn() }))
 
 const askQuestionFromBrowserStub = vi.mocked(askQuestionFromBrowser)
+const clearConversationFromBrowserStub = vi.mocked(clearConversationFromBrowser)
 
 const turn = (
   author: 'USER' | 'ASSISTANT',
@@ -58,10 +61,31 @@ function askAbout(question: string): void {
   fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
 }
 
+function openTheMenu(): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
+}
+
+/** The one in the menu, which is the only one on the page while the dialog is closed. */
+const theClearingOnOffer = () => screen.getByRole('button', { name: 'Clear conversation' })
+
+function askToClear(): void {
+  openTheMenu()
+  fireEvent.click(theClearingOnOffer())
+}
+
+/** The confirming press, which is the button in the dialog rather than the one in the menu. */
+function confirmTheClearing(): void {
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear conversation' }),
+  )
+}
+
 beforeEach(() => {
   standInForTheBrowsersModalDialogs()
   askQuestionFromBrowserStub.mockReset()
   askQuestionFromBrowserStub.mockResolvedValue({ answered: true, turns: answered })
+  clearConversationFromBrowserStub.mockReset()
+  clearConversationFromBrowserStub.mockResolvedValue({ cleared: true })
 })
 
 afterEach(() => {
@@ -350,5 +374,250 @@ describe('an answer nothing was grounded in', () => {
 
     expect(screen.queryByRole('button', { name: /^Citation/ })).toBeNull()
     expect(said().getByText('Roman engineers built them [1], from tufa [2].')).toBeDefined()
+  })
+})
+
+describe('clearing a notebook’s conversation', () => {
+  it('is offered in an overflow menu on the conversation’s own header', () => {
+    renderConversation({ conversation: answered })
+
+    expect(screen.getByRole('heading', { name: 'Conversation' })).toBeDefined()
+    openTheMenu()
+
+    expect(theClearingOnOffer()).toBeDefined()
+  })
+
+  it('is confirmed first, in a dialog naming what goes and what stays', () => {
+    renderConversation({ conversation: answered })
+
+    askToClear()
+
+    const asked = within(screen.getByRole('dialog'))
+
+    expect(asked.getByRole('heading', { name: 'Clear this conversation?' })).toBeDefined()
+    expect(asked.getByText(/every question and answer/i)).toBeDefined()
+    expect(asked.getByText(/citations/i)).toBeDefined()
+    // What stays is half of what a reader needs before pressing: the sources are what the next
+    // question is answered from, and clearing is worth doing because they are kept.
+    expect(asked.getByText(/sources are kept/i)).toBeDefined()
+    expect(clearConversationFromBrowserStub).not.toHaveBeenCalled()
+    expect(said().getByText('Who built them?')).toBeDefined()
+  })
+
+  it('removes nothing when the reader leaves the dialog by the way out', () => {
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    expect(clearConversationFromBrowserStub).not.toHaveBeenCalled()
+    expect(said().getByText('Who built them?')).toBeDefined()
+  })
+
+  it('clears the conversation of the notebook being read, once it is confirmed', async () => {
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+
+    await waitFor(() => expect(clearConversationFromBrowserStub).toHaveBeenCalledWith('aqueducts'))
+  })
+
+  it('leaves the notebook saying nothing at all, ready to be asked something fresh', async () => {
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+
+    await waitFor(() => expect(screen.queryByText('Who built them?')).toBeNull())
+    expect(
+      screen.getByText('Ask a question and this notebook will answer it from its sources.'),
+    ).toBeDefined()
+    expect((composer() as HTMLTextAreaElement).disabled).toBe(false)
+  })
+
+  it('cannot be asked for while an answer is still on its way, which would land behind it', () => {
+    // The exchange is written down when the answer arrives, so one in flight is written after a
+    // clearing that overtakes it - and lands in a conversation the reader was told was emptied.
+    askQuestionFromBrowserStub.mockReturnValue(new Promise(() => {}))
+    renderConversation({ conversation: answered })
+    askAbout('Who built them?')
+
+    openTheMenu()
+
+    expect(theClearingOnOffer().hasAttribute('disabled')).toBe(true)
+  })
+
+  it('leaves no menu hanging behind the dialog once the reader has chosen from it', () => {
+    renderConversation({ conversation: answered })
+
+    askToClear()
+
+    // The dialog's own is the only one left: a menu still open behind a modal is a second way
+    // to press the same thing, out of reach behind what is in front of it.
+    const offered = screen.getAllByRole('button', { name: 'Clear conversation' })
+
+    expect(offered).toHaveLength(1)
+    expect(screen.getByRole('dialog').contains(offered[0])).toBe(true)
+  })
+
+  it('closes its menu on Escape, rather than leaving it over the conversation', () => {
+    renderConversation({ conversation: answered })
+
+    openTheMenu()
+    fireEvent.keyDown(theClearingOnOffer(), { key: 'Escape' })
+
+    expect(screen.queryByRole('button', { name: 'Clear conversation' })).toBeNull()
+  })
+
+  it('closes its menu when the reader moves on to anything outside it', () => {
+    renderConversation({ conversation: answered })
+
+    openTheMenu()
+    fireEvent.blur(theClearingOnOffer(), { relatedTarget: composer() })
+
+    expect(screen.queryByRole('button', { name: 'Clear conversation' })).toBeNull()
+  })
+
+  it('closes its menu when the button that opened it is pressed again', () => {
+    renderConversation({ conversation: answered })
+
+    openTheMenu()
+    openTheMenu()
+
+    expect(screen.queryByRole('button', { name: 'Clear conversation' })).toBeNull()
+  })
+
+  it('says the clearing is under way, and takes no second press while it is', async () => {
+    clearConversationFromBrowserStub.mockReturnValue(new Promise(() => {}))
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+
+    const asked = within(screen.getByRole('dialog'))
+
+    await waitFor(() => expect(asked.getByText('Removing…')).toBeDefined())
+    expect(asked.getByRole('button', { name: 'Clear conversation' }).hasAttribute('disabled')).toBe(
+      true,
+    )
+    confirmTheClearing()
+    expect(clearConversationFromBrowserStub).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes no question while it is under way, which would be written down behind the clearing', () => {
+    clearConversationFromBrowserStub.mockReturnValue(new Promise(() => {}))
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+
+    expect((composer() as HTMLTextAreaElement).disabled).toBe(true)
+    askAbout('How wide were they?')
+    expect(askQuestionFromBrowserStub).not.toHaveBeenCalled()
+  })
+
+  it('opens ready to be pressed after an attempt the reader walked away from, not still working', async () => {
+    clearConversationFromBrowserStub.mockReturnValue(new Promise(() => {}))
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    askToClear()
+    const asked = within(screen.getByRole('dialog'))
+
+    expect(asked.queryByText('Removing…')).toBeNull()
+    expect(asked.getByRole('button', { name: 'Clear conversation' }).hasAttribute('disabled')).toBe(
+      false,
+    )
+  })
+
+  it('says nothing about a refusal while the reader is having another go at it', async () => {
+    let refuse: (refusal: { cleared: false; message: string }) => void = () => {}
+    clearConversationFromBrowserStub.mockResolvedValueOnce({
+      cleared: false,
+      message: 'No such notebook.',
+    })
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeDefined())
+
+    clearConversationFromBrowserStub.mockReturnValue(
+      new Promise((settle) => {
+        refuse = settle
+      }),
+    )
+    confirmTheClearing()
+
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull()
+    await act(async () => {
+      refuse({ cleared: false, message: 'No such notebook.' })
+    })
+  })
+
+  it('takes the composer’s own complaint about an unsent question with it', async () => {
+    askQuestionFromBrowserStub.mockResolvedValue({ answered: false, message: 'Ask again later.' })
+    renderConversation({ conversation: answered })
+    askAbout('Who built them?')
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Ask again later.'))
+
+    askToClear()
+    confirmTheClearing()
+
+    // A red complaint left under an emptied conversation reads as the clearing having failed.
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('puts the reader back on the button they opened the menu with, which is what the dialog is opened from', () => {
+    renderConversation({ conversation: answered })
+
+    askToClear()
+
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Conversation actions' }))
+  })
+
+  it('opens on a fresh dialog, rather than on a refusal from an attempt that was walked away from', async () => {
+    let refuse: (refusal: { cleared: false; message: string }) => void = () => {}
+    clearConversationFromBrowserStub.mockReturnValue(
+      new Promise((settle) => {
+        refuse = settle
+      }),
+    )
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    askToClear()
+
+    // The abandoned attempt lands while the reader is looking at the dialog they opened after
+    // it: what it has to say about itself is about a dialog that is no longer there.
+    await act(async () => {
+      refuse({ cleared: false, message: 'No such notebook.' })
+    })
+
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull()
+  })
+
+  it('leaves the conversation on the screen and says why when it did not happen', async () => {
+    clearConversationFromBrowserStub.mockResolvedValue({
+      cleared: false,
+      message: 'No such notebook.',
+    })
+    renderConversation({ conversation: answered })
+
+    askToClear()
+    confirmTheClearing()
+
+    await waitFor(() =>
+      expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe(
+        'No such notebook.',
+      ),
+    )
+    expect(said().getByText('Who built them?')).toBeDefined()
   })
 })
