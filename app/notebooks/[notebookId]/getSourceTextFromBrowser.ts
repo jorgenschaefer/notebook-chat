@@ -1,3 +1,4 @@
+import { readAnswerBody } from '@/lib/http/answerBody'
 import type { StoredSourceText } from '@/lib/notebooks/notebookStore'
 
 /**
@@ -25,8 +26,7 @@ export async function getSourceTextFromBrowser(
     return null
   }
 
-  const answered = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>
-  const { source } = answered
+  const { source } = await readAnswerBody(response)
 
   // The text is our own route's to compose, so what arrives is checked for naming a source and
   // carrying a body, and trusted for the rest: anything else came from something that is not

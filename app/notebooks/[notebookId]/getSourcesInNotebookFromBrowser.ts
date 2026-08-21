@@ -1,3 +1,4 @@
+import { readAnswerBody } from '@/lib/http/answerBody'
 import type { ListedSource } from '@/lib/notebooks/notebookStore'
 
 export type SourcesInNotebookAnswer =
@@ -43,8 +44,7 @@ export async function getSourcesInNotebookFromBrowser(
     return { answered: false, worthAskingAgain: !refused }
   }
 
-  const answered: unknown = await response.json().catch(() => null)
-  const { sources } = (answered ?? {}) as Record<string, unknown>
+  const { sources } = await readAnswerBody(response)
 
   // The list is our own route's to compose, so what arrives is checked for being a list and
   // trusted for the rest: a body shaped like anything else came from something that is not this

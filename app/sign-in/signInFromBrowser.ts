@@ -1,3 +1,5 @@
+import { readAnswerBody, refusalMessage } from '@/lib/http/answerBody'
+
 export type SignInFromBrowserOutcome =
   | { signedIn: true }
   | { signedIn: false; message: string }
@@ -28,15 +30,5 @@ export async function signInFromBrowser(credentials: {
     return { signedIn: true }
   }
 
-  return { signedIn: false, message: await refusalMessage(response) }
-}
-
-// A refusal the application composed carries a message meant for a reader. Anything else - a
-// gateway that answered instead, or a body that is not JSON at all - carries none, and telling
-// the reader to try again beats showing them the wreckage.
-async function refusalMessage(response: Response): Promise<string> {
-  const refusal: unknown = await response.json().catch(() => null)
-  const message = (refusal as { message?: unknown } | null)?.message
-
-  return typeof message === 'string' ? message : couldNotSignIn
+  return { signedIn: false, message: refusalMessage(await readAnswerBody(response), couldNotSignIn) }
 }

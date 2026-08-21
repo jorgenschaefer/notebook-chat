@@ -73,6 +73,7 @@ describe('a question that was refused', () => {
     ['something answered that was not this application', () => fetchStub.mockResolvedValue(new Response('<html>'))],
     ['the answer carried no turns at all', () => answering(200, { turns: 'both of them' })],
     ['the refusal carried no words of its own', () => answering(500, {})],
+    ['the refusal carried turns anyway', () => answering(500, { turns: [] })],
   ])('is reported as something to try again when it carried nothing to show: %s', async (
     _case,
     happening,

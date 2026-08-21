@@ -1,3 +1,4 @@
+import { readAnswerBody, refusalMessage } from '@/lib/http/answerBody'
 import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
 
 /**
@@ -43,7 +44,7 @@ export async function askQuestionFromBrowser(
     return { answered: false, message: THE_QUESTION_COULD_NOT_BE_ANSWERED }
   }
 
-  const answered = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>
+  const answered = await readAnswerBody(response)
 
   // The turns are our own route's to compose, so what arrives is checked for being a list and
   // trusted for the rest: a body shaped like anything else came from something that is not this
@@ -52,11 +53,8 @@ export async function askQuestionFromBrowser(
     return { answered: true, turns: answered.turns as ConversationTurn[] }
   }
 
-  // A refusal this application composed carries words meant for a reader; anything else - a
-  // gateway that answered instead, an answer with no turns in it - carries none, and telling
-  // the reader to ask again beats showing them the wreckage.
   return {
     answered: false,
-    message: typeof answered.message === 'string' ? answered.message : THE_QUESTION_COULD_NOT_BE_ANSWERED,
+    message: refusalMessage(answered, THE_QUESTION_COULD_NOT_BE_ANSWERED),
   }
 }

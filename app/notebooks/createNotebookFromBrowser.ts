@@ -1,3 +1,5 @@
+import { readAnswerBody, refusalMessage } from '@/lib/http/answerBody'
+
 export type CreateNotebookFromBrowserOutcome =
   | { created: true; notebookId: string }
   | { created: false; message: string }
@@ -24,15 +26,11 @@ export async function createNotebookFromBrowser(
     return { created: false, message: couldNotCreate }
   }
 
-  const answered: unknown = await response.json().catch(() => null)
-  const { notebookId, message } = (answered ?? {}) as Record<string, unknown>
+  const answered = await readAnswerBody(response)
 
-  if (response.ok && typeof notebookId === 'string') {
-    return { created: true, notebookId }
+  if (response.ok && typeof answered.notebookId === 'string') {
+    return { created: true, notebookId: answered.notebookId }
   }
 
-  // A refusal the application composed carries a message meant for a reader. Anything else - a
-  // gateway that answered instead, or a success with no id to go to - carries none, and telling
-  // the reader to try again beats showing them the wreckage.
-  return { created: false, message: typeof message === 'string' ? message : couldNotCreate }
+  return { created: false, message: refusalMessage(answered, couldNotCreate) }
 }

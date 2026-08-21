@@ -63,6 +63,15 @@ describe('creating a notebook from the browser', () => {
     })
   })
 
+  it('says the same when the route refuses but names an id anyway', async () => {
+    fetchStub.mockResolvedValue(Response.json({ notebookId: 'not-yours' }, { status: 403 }))
+
+    await expect(createNotebookFromBrowser('Roman aqueducts')).resolves.toEqual({
+      created: false,
+      message: 'The notebook could not be created. Try again in a moment.',
+    })
+  })
+
   it('says the same when the route answers success with no id in it', async () => {
     fetchStub.mockResolvedValue(Response.json({}, { status: 201 }))
 

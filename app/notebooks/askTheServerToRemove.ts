@@ -1,3 +1,5 @@
+import { readAnswerBody, refusalMessage } from '@/lib/http/answerBody'
+
 /**
  * How long a removal is waited on before it is given up on. A connection that hangs rather than
  * fails would otherwise leave the reader watching a dialog that never settles.
@@ -49,13 +51,8 @@ export async function askTheServerToRemove(
     return { removed: true }
   }
 
-  // A refusal this application composed carries words meant for a reader; anything else - a
-  // gateway that answered instead, a body that is not ours - carries none, and telling the
-  // reader to try again beats showing them the wreckage.
-  const refused = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>
-
   return {
     removed: false,
-    message: typeof refused.message === 'string' ? refused.message : couldNotBeRemoved,
+    message: refusalMessage(await readAnswerBody(response), couldNotBeRemoved),
   }
 }
