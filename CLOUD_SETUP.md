@@ -186,9 +186,9 @@ created implicitly on first publish, and the consumer is declared in `vercel.jso
 ```json
 {
   "functions": {
-    "app/api/queues/ingest-source/route.ts": {
+    "app/api/queues/ingestion/route.ts": {
       "experimentalTriggers": [
-        { "type": "queue/v2beta", "topic": "ingest-source", "retryAfterSeconds": 60 }
+        { "type": "queue/v2beta", "topic": "ingestion", "retryAfterSeconds": 60 }
       ]
     }
   }
@@ -200,9 +200,10 @@ Three consequences worth knowing before you rely on it:
 - **The consumer has no public URL.** Only Vercel's queue infrastructure can invoke it, so it
   needs no authentication of its own and never appears in the public route table.
 - **There is no dead-letter queue and no built-in attempt limit.** Vercel retries until the
-  message expires (retention defaults to 24 hours). The five-attempt cap the specification
-  describes is implemented in the SDK's `retry` callback, by acknowledging the message once
-  `metadata.deliveryCount` passes the limit — that is also where the source is marked `FAILED`.
+  message expires (retention defaults to 24 hours). The five-attempt cap lives in the consumer
+  itself: a failure is thrown back to ask for redelivery, and on the fifth delivery it is
+  swallowed instead, which acknowledges the message — and that is where the source is marked
+  `FAILED`.
 - **Push topics are partitioned by deployment id**, so a message published by one deployment is
   delivered back to that same deployment. Redeploying mid-ingestion drains the old one rather
   than handing work to code that may expect a different message shape.
@@ -318,7 +319,7 @@ everything else.
 ### Running the suite
 
 ```bash
-npm run test:unit                               # needs nothing
+DATABASE_URL='postgresql://unused' npm run test:unit    # needs the variable, not a database
 ```
 
 The full gate, `npm run check`, is typecheck, lint and both test layers, and the integration layer

@@ -31,11 +31,77 @@ specification:
 - An embedded PDF viewer, and any route that serves a stored PDF back to the browser.
 - Multiple chat threads per notebook, and renaming or editing anything after it is created.
 
+## Setup
+
+Node 24, and four cloud accounts: GitHub, Neon, Google AI Studio, Vercel. All of it fits in free
+tiers except the Gemini billing link, which is what moves the project to Tier 1.
+
+`CLOUD_SETUP.md` is the whole of it, in the order the dependencies require — which accounts to
+create, which values each produces, and where each one is entered. Four things there cannot be
+undone and are worth knowing before you start: **the Blob store's access mode is fixed at
+creation and must be private**, the Blob store's region and a Neon project's region are fixed
+too, and a Neon or Gemini API key is displayed once.
+
+To run it locally against your own resources, once those exist:
+
+```bash
+npm install                  # postinstall generates the Prisma client
+vercel link                  # associates the directory with the Vercel project
+vercel env pull              # writes .env.local: OIDC tokens for the Blob and Queues SDKs
+# write .env by hand from CLOUD_SETUP.md's variable table, pointing the two
+# database URLs at a Neon branch of your own — never at production
+DIRECT_DATABASE_URL='<your branch, unpooled>' npm run migrate   # the schema
+node --env-file=.env --import tsx prisma/seed.ts                # the two accounts
+npm run dev                  # or `vercel dev`, if you want queue delivery to work
+```
+
+**Nothing in this project loads a `.env` file on your behalf** — not the Prisma CLI, not the test
+run, not the seed. Every command that reaches a database is handed one explicitly, which is why
+those two lines carry `--env-file` and why `npm run migrate` on its own fails rather than
+choosing a database for you. Credentials are stored write-only in Vercel, so `vercel env pull`
+brings down the OIDC tokens and the literal `[SENSITIVE]` in place of every secret; `.env` is
+maintained by hand and is the only readable copy there is. `CLOUD_SETUP.md`'s **Local
+development** section covers both traps in full.
+
+Deployment is not a command you run. A push to `main` triggers `.github/workflows/deploy.yml`,
+which builds, runs the suite against a throwaway Neon branch, and deploys that same artefact only
+if the suite is green. Seeding is a deliberate hand-run step afterwards, not a build command.
+
+## Running the tests
+
+```bash
+DATABASE_URL='postgresql://unused' npm run test:unit   # 613 tests, no database touched
+npm run check                                          # the full gate: typecheck, lint, both layers
+```
+
+`npm run check` is what CI runs and what a change has to pass.
+
+**The unit layer needs `DATABASE_URL` set, but never connects.** Several modules build the Prisma
+client at import time and it refuses to be built without a connection string, so any string will
+do — the tests that would use it are all in the other layer. An unset variable fails six files
+before a single test runs, which reads like a broken suite rather than a missing variable.
+
+**The integration layer needs a real database of its own, and a production build on disk.** It
+drives the route handlers against Postgres, and it greps the built client bundle for credentials.
+`CLOUD_SETUP.md`'s **Running the suite** section has the exact recipe — a throwaway Neon branch
+and `vercel build --prod` — and is the copy of it to keep current. Never point
+it at production: the suite migrates nothing but asserts that every migration in the repository
+has already been applied, which is true of a branch you migrated and false of production until
+the pipeline's last step has run.
+
+Gemini and Blob are stubbed at their client boundary, so neither key is needed anywhere.
+
+Three tests report as skipped outside the pipeline, all in
+`tests/integration/clientSecrets.test.ts`: they need the deployment output and the build
+environment that only `vercel build` inside CI produces. What they add there is checking the
+shipped bundle against credential *values* rather than only against their names. Everything else
+runs everywhere.
+
 ## Configuration
 
 `CLOUD_SETUP.md` walks through creating the accounts and entering these values, in the order the
-dependencies require. The test command is documented once the implementation lands. Every variable
-below is server-side — no value is prefixed `NEXT_PUBLIC_`, and none reaches the browser.
+dependencies require. Every variable below is server-side — no value is prefixed `NEXT_PUBLIC_`,
+and none reaches the browser.
 
 | Variable | Purpose |
 | --- | --- |
@@ -58,10 +124,13 @@ application never sees any of them.
 **There is no sign-up.** The application has no route that creates an account, and the deployed
 URL is public, so seeding is what keeps it from being an open door in front of a paid model API.
 
-Two accounts are created by `prisma/seed.ts` from environment variables — `SEED_USER_A_EMAIL`,
-`SEED_USER_A_PASSWORD` and the matching `B` pair. No credential is committed to this repository;
-the values live in Vercel environment variables, and the ones for the deployed instance are
-handed over separately. Re-running the seed is idempotent: it upserts by email and
+Two accounts exist, and only two. They are created by `prisma/seed.ts` from environment variables
+— `SEED_USER_A_EMAIL`, `SEED_USER_A_PASSWORD` and the matching `B` pair — whose values were
+generated with `openssl rand -base64 18` and entered by hand into Vercel's environment variables,
+where they are stored write-only. **No credential is committed to this repository**, and nothing
+can read them back out of the deployment; the pair for the deployed instance is handed over separately. Type each address exactly as it was
+supplied, capitalisation included: an email is matched as stored, and a mistyped one is refused
+in the same words a wrong password is. Re-running the seed is idempotent: it upserts by email and
 resets the passwords to the current environment values, deleting the existing sessions of any
 account whose password changed. That is also how a forgotten password is recovered, since there is
 no reset flow — and deleting the sessions is what makes it a real reset rather than a cosmetic one.
@@ -246,6 +315,7 @@ metadata, so a claim can always be checked against what was actually retrieved.
 
 **Several properties are not covered by CI.** Direct-to-Blob upload of a large PDF, end-to-end
 answer latency, the refusal of an unauthenticated fetch of a stored object, the queue round-trip,
-and whether the model actually declines an unanswerable question are all verified by hand against
-the deployed application and recorded in `ARCHITECTURE.md`. There is no browser-level
-test suite, so the reviewer's path through the product is the one thing no test protects.
+and whether the model actually declines an unanswerable question are each verified by hand, and
+`ARCHITECTURE.md` records both the results of the checks already run and the exact procedure for
+the ones still outstanding. There is no browser-level test suite, so the reviewer's path through
+the product is the one thing no test protects.
