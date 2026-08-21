@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentUserId } from '@/lib/auth/currentUser'
-import { getNotebooksOwnedBy, type Notebook } from '@/lib/notebooks/notebookStore'
+import { getNotebooksOwnedBy, type ListedNotebook } from '@/lib/notebooks/notebookStore'
 import NotebooksPage from './page'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserId: vi.fn() }))
@@ -20,8 +20,8 @@ const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
 const getNotebooksOwnedByStub = vi.mocked(getNotebooksOwnedBy)
 const redirectStub = vi.mocked(redirect)
 
-function notebook(id: string, title: string): Notebook {
-  return { id, title, fileSearchStoreName: null, createdAt: new Date('2026-08-20T12:00:00.000Z') }
+function notebook(id: string, title: string, sourceCount = 0): ListedNotebook {
+  return { id, title, sourceCount }
 }
 
 async function renderNotebooksPage(): Promise<string> {
@@ -66,6 +66,23 @@ describe('the notebook list', () => {
     expect(markup).toContain('href="/notebooks/aqueducts"')
     expect(markup).toContain('Roman roads')
     expect(markup).toContain('href="/notebooks/roads"')
+  })
+
+  it('shows how much is in each notebook, which is what a card has to say about it', async () => {
+    getNotebooksOwnedByStub.mockResolvedValue([
+      notebook('aqueducts', 'Roman aqueducts', 3),
+      notebook('roads', 'Roman roads', 1),
+      notebook('walls', 'Roman walls', 0),
+    ])
+
+    await renderNotebooksPage()
+
+    const cardFor = (title: string) =>
+      screen.getByRole('link', { name: new RegExp(title) }).textContent
+
+    expect(cardFor('Roman aqueducts')).toContain('3 sources')
+    expect(cardFor('Roman roads')).toContain('1 source')
+    expect(cardFor('Roman walls')).toContain('No sources yet')
   })
 
   it('says whose list it is', async () => {

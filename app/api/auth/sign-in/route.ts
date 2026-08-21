@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { setSessionCookie } from '@/lib/auth/sessionCookie'
 import { signIn, type Credentials } from '@/lib/auth/signIn'
 import { getClientAddress } from '@/lib/http/clientAddress'
+import { refuseUntilTheLimitResets } from '@/lib/rateLimit/tooManyRequests'
 
 /** Long enough for any address the standard allows, short enough not to be a lever. */
 const maximumEmailLength = 320
@@ -17,13 +18,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   const outcome = await signIn(credentials, getClientAddress(request.headers))
 
   if (outcome.outcome === 'rateLimited') {
-    return NextResponse.json(
-      {
-        message: `Too many failed sign-in attempts. Try again after ${inWords(outcome.resetsAt)}.`,
-        resetsAt: outcome.resetsAt.toISOString(),
-      },
-      { status: 429, headers: { 'retry-after': String(outcome.retryAfterSeconds) } },
-    )
+    return refuseUntilTheLimitResets('Too many failed sign-in attempts.', outcome)
   }
 
   // One message for an unknown email and for a wrong password alike: which of the two it was is
@@ -70,18 +65,3 @@ async function readCredentials(request: NextRequest): Promise<Credentials | null
   return { email: address, password }
 }
 
-function inWords(resetsAt: Date): string {
-  const time = resetsAt.toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'UTC',
-  })
-  const date = resetsAt.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-
-  return `${time} UTC on ${date}`
-}

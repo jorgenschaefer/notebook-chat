@@ -16,9 +16,6 @@ const ROUTES_THAT_ANSWER_WITHOUT_A_SESSION = [
   // whatever token it was handed, and being handed none is an outcome it already accepts.
   'app/api/auth/sign-in/route.ts',
   'app/api/auth/sign-out/route.ts',
-  // Deliberately unauthenticated and temporary, publishing a payload nobody can influence. It
-  // goes away with this entry once a topic carrying real work exists.
-  'app/api/smoke/publish/route.ts',
 ]
 
 const routesThatMustRefuseAStranger = allRouteHandlers.filter(
@@ -29,6 +26,11 @@ const routesThatMustRefuseAStranger = allRouteHandlers.filter(
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
 type RouteHandlers = Record<string, unknown>
+
+type RouteHandler = (
+  request: NextRequest,
+  context: { params: Promise<Record<string, string>> },
+) => Promise<Response>
 
 /**
  * What is wrong with how a route answered a request carrying no session, one complaint per
@@ -44,8 +46,13 @@ async function complaintsAboutAnsweringAStranger(
   const complaints: string[] = []
 
   for (const method of HTTP_METHODS.filter((name) => typeof handlers[name] === 'function')) {
-    const handle = handlers[method] as (request: NextRequest) => Promise<Response>
-    const response = await handle(new NextRequest(`https://notebooklm.example/${route}`, { method }))
+    const handle = handlers[method] as RouteHandler
+    // Handed the dynamic segments the framework would supply, empty because none of them are
+    // known to a stranger: a route that reads them before refusing has already read too far.
+    const response = await handle(
+      new NextRequest(`https://notebooklm.example/${route}`, { method }),
+      { params: Promise.resolve({}) },
+    )
     const body = await response.text()
 
     if (response.status !== 401) {

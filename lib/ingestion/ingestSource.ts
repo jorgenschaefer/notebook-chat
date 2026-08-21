@@ -1,0 +1,239 @@
+import {
+  createFileSearchStore,
+  deleteDocumentFromFileSearchStore,
+  deleteFileSearchStore,
+  findDocumentsDisplayedAs,
+  uploadDocumentToFileSearchStore,
+} from '@/lib/gemini/fileSearchStore'
+import {
+  claimFileSearchStoreForNotebook,
+  getSourceToIngestOwnedBy,
+  recordSourceIndexed,
+  recordSourceIngestionFailed,
+  startIngestingSource,
+  type SourceToIngest,
+} from '@/lib/notebooks/notebookStore'
+import { awaitIndexedDocument } from './indexedDocument'
+import type { IngestionMessage } from './ingestionQueue'
+
+/**
+ * How many times one source is ingested before it is given up on. The queue has no attempt limit
+ * of its own - it redelivers until the message expires - so *exhausted* is a judgement made here,
+ * and acknowledging the message rather than throwing is what stops the next delivery.
+ */
+export const DELIVERIES_BEFORE_INGESTION_IS_ABANDONED = 5
+
+/** What the queue knows about this delivery that the message itself does not carry. */
+export interface IngestionDelivery {
+  deliveryCount: number
+}
+
+/** The steps ingestion goes through, and what it means to a reader when one of them fails. */
+const INGESTION_STEPS = {
+  makingTheStore: 'the search index for this notebook could not be created',
+  clearingAnEarlierAttempt: 'an earlier copy of this source could not be cleared from the search index',
+  uploading: 'this source could not be sent to the search index',
+  indexing: 'the search index could not finish reading this source',
+} as const
+
+type IngestionStep = keyof typeof INGESTION_STEPS
+
+/**
+ * Gets one source into its notebook's File Search store and makes it questionable.
+ *
+ * Delivery is at-least-once, so arriving twice for one source is ordinary rather than an error,
+ * and the whole of the answer to it is here: a source already recorded as indexed is left alone,
+ * and any other is cleared out of the store and uploaded afresh. That covers the case a recorded
+ * document name would miss - an attempt that uploaded and then died before it could write the
+ * row - and it is also what leaves no document the store gave up on behind.
+ *
+ * Returning is what acknowledges the message; throwing is what asks for it again. So every
+ * failure is thrown back until the deliveries are spent, and the last one is written down and
+ * swallowed instead, because a message thrown back forever is a source that never settles.
+ */
+export async function ingestSource(
+  { ownerId, sourceId }: IngestionMessage,
+  delivery: IngestionDelivery,
+): Promise<void> {
+  const source = await getSourceToIngestOwnedBy(ownerId, sourceId)
+
+  // The source, its notebook or its owner is gone. There is nothing left to ingest and nothing
+  // to record it against, so the message has been dealt with as far as it can be.
+  if (!source) {
+    return
+  }
+
+  if (source.status === 'READY' && source.geminiDocumentName) {
+    return
+  }
+
+  await startIngestingSource(ownerId, sourceId)
+
+  // Remembered for the catch below, which has to know where this attempt was putting things: the
+  // step it failed on does not say, and everything from the upload onwards leaves what it left
+  // in one store.
+  let indexedInto: string | undefined
+
+  try {
+    const storeName = await during('makingTheStore', () =>
+      fileSearchStoreForNotebook(ownerId, source.notebook),
+    )
+
+    indexedInto = storeName
+
+    await during('clearingAnEarlierAttempt', () => clearEarlierAttemptsAt(storeName, sourceId))
+
+    await during('uploading', () =>
+      uploadDocumentToFileSearchStore(storeName, {
+        displayName: sourceId,
+        contents: contentsOf(source),
+      }),
+    )
+
+    const documentName = await during('indexing', () => awaitIndexedDocument(storeName, sourceId))
+
+    await recordSourceIndexed(ownerId, sourceId, documentName)
+  } catch (failure) {
+    if (delivery.deliveryCount < DELIVERIES_BEFORE_INGESTION_IS_ABANDONED) {
+      throw failure
+    }
+
+    await giveUpOnSource(ownerId, sourceId, indexedInto, failure)
+  }
+}
+
+/**
+ * Writes off a source whose deliveries are spent, which is the one path that ends without the
+ * failure being thrown back - so it is also the only chance to clear the store and the only
+ * place the cause is ever written down.
+ */
+async function giveUpOnSource(
+  ownerId: string,
+  sourceId: string,
+  indexedInto: string | undefined,
+  failure: unknown,
+): Promise<void> {
+  // What the owner is shown is composed from the step; what an operator needs is the cause
+  // underneath it, which nothing else on this path records.
+  console.error(`ingesting the source ${sourceId} was given up on`, failure)
+
+  if (indexedInto) {
+    // Swallowed rather than thrown: throwing would ask for the message again, which is exactly
+    // what a spent delivery must not do, and it would trade a document nobody can see for a
+    // source stuck at `INDEXING` for good.
+    await clearEarlierAttemptsAt(indexedInto, sourceId).catch((refusal: unknown) => {
+      console.warn(`the search index kept what it held of the source ${sourceId}`, refusal)
+    })
+  }
+
+  await recordSourceIngestionFailed(ownerId, sourceId, whyItWasGivenUpOn(failure))
+}
+
+/**
+ * The store this notebook's sources are indexed into, made if it has none yet.
+ *
+ * Gemini assigns the store's name, so a consumer cannot ask whether the notebook needs one and
+ * create it under a known name in the same breath: two deliveries finding the column null both
+ * create, and the one whose claim comes second deletes what it made and uses what it was told.
+ * A conditional update rather than a lock, so no database transaction is held open across the
+ * call that made the store.
+ */
+async function fileSearchStoreForNotebook(
+  ownerId: string,
+  notebook: SourceToIngest['notebook'],
+): Promise<string> {
+  if (notebook.fileSearchStoreName) {
+    return notebook.fileSearchStoreName
+  }
+
+  const created = await createFileSearchStore(notebook.id)
+  const claimed = await claimFileSearchStoreForNotebook(ownerId, notebook.id, created).catch(
+    (refusal: unknown) => {
+      // Left where it is rather than deleted. A claim that failed may still have been made: a
+      // connection lost on the way back looks exactly like a row that was never written, and
+      // deleting a store the notebook has just started pointing at would break that notebook for
+      // every source it will ever hold. An empty store nobody reaches is the cheaper mistake, and
+      // it is said out loud so it is a known one.
+      console.warn(`the File Search store ${created} was left behind`, refusal)
+
+      throw refusal
+    },
+  )
+
+  if (claimed !== created) {
+    await discardFileSearchStore(created)
+  }
+
+  return claimed
+}
+
+/**
+ * Throws away a store this delivery made and then turned out not to need - it lost the race to
+ * claim one, or the notebook stopped existing while it was being made.
+ *
+ * Its own failure is swallowed because the store is tidying rather than anything the source
+ * depends on: the source has a perfectly good store to be indexed into either way, and giving up
+ * the whole ingestion over the one it is throwing away would report that the search index could
+ * not be created - which by then is untrue twice over. The price is a store nobody will reach
+ * again, which is why it is said out loud rather than only counted against the project's quota.
+ */
+const discardFileSearchStore = (storeName: string) =>
+  deleteFileSearchStore(storeName).catch((refusal: unknown) => {
+    console.warn(`the File Search store ${storeName} was left behind`, refusal)
+  })
+
+/**
+ * Removes whatever an earlier delivery left in the store under this source's name - a document
+ * that was uploaded but never recorded, or one the store gave up on part way through.
+ */
+async function clearEarlierAttemptsAt(storeName: string, sourceId: string): Promise<void> {
+  for (const document of await findDocumentsDisplayedAs(storeName, sourceId)) {
+    await deleteDocumentFromFileSearchStore(document.name)
+  }
+}
+
+/** What is uploaded: for a pasted source, the body kept on the row, as plain text. */
+function contentsOf(source: SourceToIngest): Blob {
+  if (source.kind !== 'TEXT' || source.textBody === null) {
+    throw new Error(`the ${source.kind} source ${source.id} carries nothing to index`)
+  }
+
+  return new Blob([source.textBody], { type: 'text/plain' })
+}
+
+class IngestionStepFailed extends Error {
+  constructor(
+    readonly step: IngestionStep,
+    options: ErrorOptions,
+  ) {
+    super(`ingestion failed: ${INGESTION_STEPS[step]}`, options)
+    this.name = 'IngestionStepFailed'
+  }
+}
+
+/**
+ * Runs one step, and remembers which one it was if it fails. A document the store gave up on
+ * carries no message, code or reason of its own, so the step is the only thing there is to tell
+ * anybody afterwards.
+ */
+async function during<T>(step: IngestionStep, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (cause) {
+    // Kept as the cause so that what actually went wrong survives - thrown back at the queue,
+    // which logs it, on every delivery but the last, and written to the log by the last one -
+    // while what reaches the reader is composed from the step alone.
+    throw new IngestionStepFailed(step, { cause })
+  }
+}
+
+/** Composed from the step, and safe to show: nothing of the machinery's own words is in it. */
+function whyItWasGivenUpOn(failure: unknown): string {
+  const gaveUp = `We could not add this source after ${DELIVERIES_BEFORE_INGESTION_IS_ABANDONED} attempts`
+
+  if (!(failure instanceof IngestionStepFailed)) {
+    return `${gaveUp}.`
+  }
+
+  return `${gaveUp}: ${INGESTION_STEPS[failure.step]}.`
+}

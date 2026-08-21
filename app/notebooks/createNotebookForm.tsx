@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
-import { readNotebookTitle } from '@/lib/notebooks/notebookTitle'
+import { readTitle } from '@/lib/titles/title'
 import { createNotebookFromBrowser } from './createNotebookFromBrowser'
 
 export function CreateNotebookForm() {
@@ -18,7 +18,7 @@ export function CreateNotebookForm() {
     // The same rule the route applies, applied here first: a title nobody typed is an answer the
     // reader can have without a round trip. The route still applies it, because a browser is not
     // the only thing that can post to it.
-    const title = readNotebookTitle(form.get('title'))
+    const title = readTitle(form.get('title'), 'notebook')
 
     if (!title.accepted) {
       setRefusal(title.message)

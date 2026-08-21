@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { notFound, redirect } from 'next/navigation'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentUserId } from '@/lib/auth/currentUser'
-import { getNotebookOwnedBy } from '@/lib/notebooks/notebookStore'
+import {
+  getNotebookOwnedBy,
+  getSourcesInNotebookOwnedBy,
+  type Source,
+} from '@/lib/notebooks/notebookStore'
 import NotebookPage from './page'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserId: vi.fn() }))
-vi.mock('@/lib/notebooks/notebookStore', () => ({ getNotebookOwnedBy: vi.fn() }))
+vi.mock('@/lib/notebooks/notebookStore', () => ({
+  getNotebookOwnedBy: vi.fn(),
+  getSourcesInNotebookOwnedBy: vi.fn(),
+}))
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(() => {
     throw new Error('not found')
@@ -21,6 +28,7 @@ vi.mock('next/navigation', () => ({
 
 const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
 const getNotebookOwnedByStub = vi.mocked(getNotebookOwnedBy)
+const getSourcesInNotebookOwnedByStub = vi.mocked(getSourcesInNotebookOwnedBy)
 const notFoundStub = vi.mocked(notFound)
 const redirectStub = vi.mocked(redirect)
 
@@ -38,9 +46,28 @@ beforeEach(() => {
     fileSearchStoreName: null,
     createdAt: new Date('2026-08-20T12:00:00.000Z'),
   })
+  getSourcesInNotebookOwnedByStub.mockReset()
+  getSourcesInNotebookOwnedByStub.mockResolvedValue([])
   notFoundStub.mockClear()
   redirectStub.mockClear()
 })
+
+function source(title: string): Source {
+  return {
+    id: title.toLowerCase().replaceAll(' ', '-'),
+    title,
+    kind: 'TEXT',
+    status: 'READY',
+    errorMessage: null,
+    createdAt: new Date('2026-08-20T12:00:00.000Z'),
+  }
+}
+
+async function openTheSourcesPane(): Promise<HTMLElement> {
+  document.body.innerHTML = renderToStaticMarkup(await openNotebook())
+
+  return screen.getByRole('region', { name: 'Sources' })
+}
 
 describe('a notebook a user opens', () => {
   it("is looked for among that user's own, and among nobody else's", async () => {
@@ -94,5 +121,46 @@ describe('a notebook opened by a visitor who is not signed in', () => {
     await expect(openNotebook()).rejects.toThrow('redirected')
     expect(redirectStub).toHaveBeenCalledWith('/sign-in')
     expect(getNotebookOwnedByStub).not.toHaveBeenCalled()
+  })
+})
+
+describe('the sources a notebook holds', () => {
+  it('are read for the reader who opened it, and for the notebook they opened', async () => {
+    await openNotebook('aqueducts')
+
+    expect(getSourcesInNotebookOwnedByStub).toHaveBeenCalledWith('the-signed-in-user', 'aqueducts')
+  })
+
+  it('are listed in the pane the notebook keeps for them', async () => {
+    getSourcesInNotebookOwnedByStub.mockResolvedValue([
+      source('Aqueduct maintenance'),
+      source('Arch construction'),
+    ])
+
+    const pane = await openTheSourcesPane()
+
+    expect(within(pane).getByText('Aqueduct maintenance')).toBeDefined()
+    expect(within(pane).getByText('Arch construction')).toBeDefined()
+  })
+
+  it('say how far each of them has got, which is what a reader is waiting on', async () => {
+    getSourcesInNotebookOwnedByStub.mockResolvedValue([
+      { ...source('Aqueduct maintenance'), status: 'INDEXING' },
+    ])
+
+    expect(within(await openTheSourcesPane()).getByText('Indexing')).toBeDefined()
+  })
+
+  it('are added from the pane that lists them, rather than from somewhere else', async () => {
+    const pane = await openTheSourcesPane()
+
+    expect(within(pane).getByRole('button', { name: 'Add source' })).toBeDefined()
+  })
+
+  it('are not looked for at all when the notebook is not the reader’s to open', async () => {
+    getNotebookOwnedByStub.mockResolvedValue(null)
+
+    await expect(openNotebook('somebody-elses-notebook')).rejects.toThrow('not found')
+    expect(getSourcesInNotebookOwnedByStub).not.toHaveBeenCalled()
   })
 })

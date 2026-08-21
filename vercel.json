@@ -7,11 +7,11 @@
     }
   },
   "functions": {
-    "app/api/queues/smoke/route.ts": {
+    "app/api/queues/ingestion/route.ts": {
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
-          "topic": "smoke",
+          "topic": "ingestion",
           "retryAfterSeconds": 60
         }
       ]

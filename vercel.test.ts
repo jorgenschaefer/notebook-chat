@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SMOKE_TOPIC } from '@/lib/smoke/smokeQueue'
+import { INGESTION_TOPIC } from '@/lib/ingestion/ingestionQueue'
 
 interface DeploymentConfig {
   git?: { deploymentEnabled?: Record<string, boolean> }
@@ -32,8 +32,8 @@ describe('the deployment configuration', () => {
     }
   })
 
-  it('subscribes a consumer to the smoke topic, without which a published message reaches nobody', () => {
-    const consumer = queueTriggers.find((trigger) => trigger.topic === SMOKE_TOPIC)
+  it('subscribes a consumer to the ingestion topic, without which a published source reaches nobody', () => {
+    const consumer = queueTriggers.find((trigger) => trigger.topic === INGESTION_TOPIC)
 
     expect(consumer).toMatchObject({ type: 'queue/v2beta' })
   })

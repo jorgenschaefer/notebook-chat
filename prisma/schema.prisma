@@ -27,6 +27,7 @@ model Notebook {
   fileSearchStoreName String?
   createdAt           DateTime @default(now())
   owner               User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  sources             Source[]
 
   /// The list a user opens: their own notebooks, newest first.
   @@index([ownerId, createdAt])
@@ -54,4 +55,46 @@ model RateLimitCounter {
   attempts    Int      @default(0)
 
   @@id([scope, subject, windowStart])
+}
+
+/// One document a notebook can be questioned against: a block of pasted text, or an uploaded
+/// PDF. It lives and dies with its notebook, and is reached only through it.
+///
+/// `title` is the name its owner gave it - what the source list and a citation show. It is not
+/// the `displayName` the indexed document carries, which is this row's id and is shown to
+/// nobody. `blobPathname` holds a pathname rather than a URL because a Blob URL is a readable
+/// copy of the file, and a field named for one invites handing it to a browser.
+model Source {
+  id                 String       @id @default(cuid(2))
+  notebookId         String
+  title              String
+  kind               SourceKind
+  status             SourceStatus @default(PENDING)
+  /// Why ingestion gave up, composed from the step that failed and safe to show its owner.
+  errorMessage       String?
+  /// Where the uploaded PDF is stored, for a PDF source and nothing else.
+  blobPathname       String?
+  /// What was pasted, kept because the search index will not read a document back out.
+  textBody           String?
+  /// What deletes the indexed document. It is not what resolves a citation to this source.
+  geminiDocumentName String?
+  createdAt          DateTime     @default(now())
+  notebook           Notebook     @relation(fields: [notebookId], references: [id], onDelete: Cascade)
+
+  /// The list a notebook shows, oldest first as they were added.
+  @@index([notebookId, createdAt])
+}
+
+enum SourceKind {
+  PDF
+  TEXT
+}
+
+/// `PENDING` means no delivery has been attempted yet; `INDEXING` covers both the consumer
+/// working and the queue waiting to try again, so a source being retried never reads as failed.
+enum SourceStatus {
+  PENDING
+  INDEXING
+  READY
+  FAILED
 }

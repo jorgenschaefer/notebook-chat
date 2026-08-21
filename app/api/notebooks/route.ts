@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentUserIdForRequest } from '@/lib/auth/currentUser'
-import { readNotebookTitle } from '@/lib/notebooks/notebookTitle'
+import { readTitle } from '@/lib/titles/title'
 import { createNotebookOwnedBy } from '@/lib/notebooks/notebookStore'
 
 export async function POST(request: NextRequest): Promise<Response> {
@@ -18,7 +18,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     return NextResponse.json({ message: 'Create a notebook with a title.' }, { status: 400 })
   }
 
-  const title = readNotebookTitle((submitted as { title?: unknown }).title)
+  const title = readTitle((submitted as { title?: unknown }).title, 'notebook')
 
   if (!title.accepted) {
     return NextResponse.json({ message: title.message }, { status: 400 })

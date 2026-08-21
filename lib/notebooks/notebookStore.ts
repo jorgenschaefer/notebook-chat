@@ -1,10 +1,9 @@
 /**
- * @file The only place a notebook - or, as later work adds them, anything a notebook owns - is
- * read from or written to the database. Every function here takes the id of the user the request
- * is authenticated as and filters by it, so that reaching another user's record is not something
- * a caller can do by forgetting to ask for the right one. Nothing outside this module builds a
- * query for an owned record: the guarantee is worth having only while there is one place to
- * forget it.
+ * @file The only place a notebook - or anything a notebook owns - is read from or written to the
+ * database. Every function here takes the id of the user the work is being done for and filters
+ * by it, so that reaching another user's record is not something a caller can do by forgetting
+ * to ask for the right one. Nothing outside this module builds a query for an owned record: the
+ * guarantee is worth having only while there is one place to forget it.
  */
 import { prisma } from '@/lib/db/prismaClient'
 
@@ -23,6 +22,13 @@ const notebookColumns = {
   createdAt: true,
 } as const
 
+/** A notebook as a card on the list shows it, which is its title and how much is in it. */
+export interface ListedNotebook {
+  id: string
+  title: string
+  sourceCount: number
+}
+
 /**
  * Created with no File Search store name, which stays null until the notebook holds a source
  * that needs one, so that creating a notebook is a write to this database and nothing else.
@@ -32,12 +38,16 @@ export async function createNotebookOwnedBy(ownerId: string, title: string): Pro
 }
 
 /** Newest first, which is the order they are shown in. */
-export async function getNotebooksOwnedBy(ownerId: string): Promise<Notebook[]> {
-  return prisma.notebook.findMany({
+export async function getNotebooksOwnedBy(ownerId: string): Promise<ListedNotebook[]> {
+  const notebooks = await prisma.notebook.findMany({
     where: { ownerId },
     orderBy: { createdAt: 'desc' },
-    select: notebookColumns,
+    // Counted by the database rather than by loading the sources: a card shows how many there
+    // are, and nothing on the card would have anything to do with what they say.
+    select: { id: true, title: true, _count: { select: { sources: true } } },
   })
+
+  return notebooks.map(({ id, title, _count }) => ({ id, title, sourceCount: _count.sources }))
 }
 
 /**
@@ -50,4 +60,220 @@ export async function getNotebookOwnedBy(
   notebookId: string,
 ): Promise<Notebook | null> {
   return prisma.notebook.findFirst({ where: { id: notebookId, ownerId }, select: notebookColumns })
+}
+
+/**
+ * How many sources one notebook may hold. Structural rather than time-windowed: a notebook at
+ * the limit refuses the next source however long its owner waits, which is why nothing here
+ * offers a moment to try again.
+ */
+export const MAXIMUM_SOURCES_PER_NOTEBOOK = 20
+
+export type SourceKind = 'PDF' | 'TEXT'
+
+/**
+ * `PENDING` means no delivery has been attempted yet. `INDEXING` covers both the consumer
+ * working and the queue waiting to try again, so a source being retried never reads as failed.
+ */
+export type SourceStatus = 'PENDING' | 'INDEXING' | 'READY' | 'FAILED'
+
+/** A source as the notebook that holds it shows it. */
+export interface Source {
+  id: string
+  title: string
+  kind: SourceKind
+  status: SourceStatus
+  errorMessage: string | null
+  createdAt: Date
+}
+
+/**
+ * What a source is on a list: no pasted body, which would put a whole document on every row, and
+ * no Blob pathname or document name, which are the store's business and never a reader's.
+ */
+const sourceColumns = {
+  id: true,
+  title: true,
+  kind: true,
+  status: true,
+  errorMessage: true,
+  createdAt: true,
+} as const
+
+/** A source as its owner submitted it, before anything has been attempted with it. */
+export interface SourceDraft {
+  title: string
+  kind: SourceKind
+  textBody?: string | null
+}
+
+export type SourceCreation =
+  | { created: true; source: Source }
+  | { created: false; refusal: 'noSuchNotebook' | 'notebookIsFull' }
+
+/** A source together with the two things ingesting it needs: the body, and where to put it. */
+export interface SourceToIngest {
+  id: string
+  kind: SourceKind
+  status: SourceStatus
+  textBody: string | null
+  geminiDocumentName: string | null
+  errorMessage: string | null
+  notebook: { id: string; fileSearchStoreName: string | null }
+}
+
+/**
+ * Adds a source to a notebook, or says why it could not be added.
+ *
+ * The notebook's own row is locked for the length of the transaction before its sources are
+ * counted, which is what makes the limit a limit: counting and then writing holds nothing back on
+ * its own, so two additions arriving together would otherwise both read a count of nineteen and
+ * both be let in. Additions to one notebook therefore queue behind each other, and additions to
+ * different notebooks do not meet at all. A notebook that is not this owner's is refused as one
+ * that is not there, exactly as a made-up id would be.
+ */
+export async function createSourceInNotebookOwnedBy(
+  ownerId: string,
+  notebookId: string,
+  draft: SourceDraft,
+): Promise<SourceCreation> {
+  return prisma.$transaction(async (transaction) => {
+    // The one query here written as SQL, because the lock is the point of it and there is no way
+    // to ask for one through the query builder. It is filtered by owner like every other.
+    const [notebook] = await transaction.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "Notebook" WHERE "id" = ${notebookId} AND "ownerId" = ${ownerId} FOR UPDATE
+    `
+
+    if (!notebook) {
+      return { created: false, refusal: 'noSuchNotebook' }
+    }
+
+    const held = await transaction.source.count({ where: { notebookId } })
+
+    if (held >= MAXIMUM_SOURCES_PER_NOTEBOOK) {
+      return { created: false, refusal: 'notebookIsFull' }
+    }
+
+    const source = await transaction.source.create({
+      data: { notebookId, ...draft },
+      select: sourceColumns,
+    })
+
+    return { created: true, source }
+  })
+}
+
+/** Oldest first, which is the order they were added in and the order they are shown in. */
+export async function getSourcesInNotebookOwnedBy(
+  ownerId: string,
+  notebookId: string,
+): Promise<Source[]> {
+  return prisma.source.findMany({
+    where: { notebookId, notebook: { ownerId } },
+    orderBy: { createdAt: 'asc' },
+    select: sourceColumns,
+  })
+}
+
+/**
+ * The source an ingestion message names, or nothing when it names none of this owner's.
+ *
+ * The consumer is handed an owner along with the source so that this read is filtered like every
+ * other one, rather than being the single place in the application that reads a source by id
+ * alone.
+ */
+export async function getSourceToIngestOwnedBy(
+  ownerId: string,
+  sourceId: string,
+): Promise<SourceToIngest | null> {
+  return prisma.source.findFirst({
+    where: { id: sourceId, notebook: { ownerId } },
+    select: {
+      id: true,
+      kind: true,
+      status: true,
+      textBody: true,
+      geminiDocumentName: true,
+      errorMessage: true,
+      notebook: { select: { id: true, fileSearchStoreName: true } },
+    },
+  })
+}
+
+/**
+ * The consumer has picked the source up. It stays this way between delivery attempts too: from
+ * outside, a consumer working and a queue waiting to try again are the same thing.
+ */
+export async function startIngestingSource(ownerId: string, sourceId: string): Promise<void> {
+  await updateSourceOwnedBy(ownerId, sourceId, { status: 'INDEXING', errorMessage: null })
+}
+
+/** The search index holds the source and can be questioned against it. */
+export async function recordSourceIndexed(
+  ownerId: string,
+  sourceId: string,
+  geminiDocumentName: string,
+): Promise<void> {
+  await updateSourceOwnedBy(ownerId, sourceId, {
+    status: 'READY',
+    geminiDocumentName,
+    errorMessage: null,
+  })
+}
+
+/** The deliveries are spent, and the reason is what the owner is shown. */
+export async function recordSourceIngestionFailed(
+  ownerId: string,
+  sourceId: string,
+  reason: string,
+): Promise<void> {
+  await updateSourceOwnedBy(ownerId, sourceId, { status: 'FAILED', errorMessage: reason })
+}
+
+/**
+ * Puts a File Search store on a notebook that has none, and answers with the store the notebook
+ * ends up holding - which is the one already there if somebody got in first.
+ *
+ * A conditional update rather than a lock: the caller has just created a store on the far side
+ * of an external call, and holding a database transaction open across one is what this avoids.
+ * The loser is expected to delete the store it created and use the answer instead.
+ */
+export async function claimFileSearchStoreForNotebook(
+  ownerId: string,
+  notebookId: string,
+  storeName: string,
+): Promise<string> {
+  const claim = await prisma.notebook.updateMany({
+    where: { id: notebookId, ownerId, fileSearchStoreName: null },
+    data: { fileSearchStoreName: storeName },
+  })
+
+  if (claim.count === 1) {
+    return storeName
+  }
+
+  const notebook = await getNotebookOwnedBy(ownerId, notebookId)
+
+  // Either the notebook is not this owner's or it is gone: both leave the caller holding a store
+  // that belongs to nothing, and saying so beats answering with a name nobody will ever use.
+  if (!notebook?.fileSearchStoreName) {
+    throw new Error('the notebook this store was created for is no longer there to claim it')
+  }
+
+  return notebook.fileSearchStoreName
+}
+
+/**
+ * `updateMany` rather than `update`: the owner filter reaches through the notebook, which is not
+ * part of any unique key, and a source of somebody else's must be untouched rather than refused.
+ */
+async function updateSourceOwnedBy(
+  ownerId: string,
+  sourceId: string,
+  written: { status: SourceStatus; geminiDocumentName?: string; errorMessage: string | null },
+): Promise<void> {
+  await prisma.source.updateMany({
+    where: { id: sourceId, notebook: { ownerId } },
+    data: written,
+  })
 }

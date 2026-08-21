@@ -27,15 +27,27 @@ interface RecordsOfAnotherUser {
  * The test below drives each entry as one user against another user's ids and requires a `404`.
  * A route handler on disk that is in neither this registry nor one of the two sets below fails
  * the test, so a route that reads an owned record cannot arrive without saying how to reach it.
- * There are none yet: the notebook is read by a page rather than by a route, and the pages have
- * their own case at the foot of this file.
  */
-const OWNED_ROUTES: OwnedRoute[] = []
+const OWNED_ROUTES: OwnedRoute[] = [
+  {
+    path: 'app/api/notebooks/[notebookId]/sources/route.ts',
+    method: 'POST',
+    requestAgainst: ({ notebookId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}/sources`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'a source of mine', body: 'in a notebook of theirs' }),
+      }),
+    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
+  },
+]
 
 interface OwnedRoute {
   path: string
   method: string
   requestAgainst(records: RecordsOfAnotherUser, session: string): NextRequest
+  /** The dynamic segments of the path, which the framework hands the handler separately. */
+  routeParametersFrom?(records: RecordsOfAnotherUser): Record<string, string>
 }
 
 /**
@@ -71,8 +83,6 @@ const ROUTES_THAT_OWN_NOTHING = [
   // Sign-in and sign-out act on a session rather than on anything a user owns.
   'app/api/auth/sign-in/route.ts',
   'app/api/auth/sign-out/route.ts',
-  // Temporary, and publishing a payload nobody owns. It goes away with this entry.
-  'app/api/smoke/publish/route.ts',
 ]
 
 /** A domain of this file's own: the integration suite runs its files against one database. */
@@ -123,7 +133,9 @@ async function complaintsAboutReachingAnotherUsersRecord(
     return [`${route.method} ${route.path} is registered but the route exports no such method`]
   }
 
-  const response: Response = await handle(route.requestAgainst(records, session))
+  const response: Response = await handle(route.requestAgainst(records, session), {
+    params: Promise.resolve(route.routeParametersFrom?.(records) ?? {}),
+  })
 
   return response.status === 404
     ? []
@@ -257,7 +269,9 @@ describe('a route that addresses no record at all', () => {
         throw new Error(`${where} is registered but the route exports no such method`)
       }
 
-      const response = await handle(route.requestAs(signedIn.session))
+      const response = await handle(route.requestAs(signedIn.session), {
+        params: Promise.resolve({}),
+      })
       const body = await response.text()
 
       // That it answered the caller at all is asserted first, because everything below holds
@@ -266,7 +280,9 @@ describe('a route that addresses no record at all', () => {
       expect(body, where).not.toContain(anotherUsersRecords.notebookId)
       expect(body, where).not.toContain("another user's notebook")
       // And it left the other user where it found them, which a body scan cannot see.
-      expect(await getNotebooksOwnedBy(anotherUser.id), where).toEqual([anotherUser.notebook])
+      expect(await getNotebooksOwnedBy(anotherUser.id), where).toEqual([
+        { id: anotherUser.notebook.id, title: anotherUser.notebook.title, sourceCount: 0 },
+      ])
     }
   })
 })

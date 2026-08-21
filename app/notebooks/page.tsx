@@ -24,7 +24,12 @@ export default async function NotebooksPage() {
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {notebooks.map((notebook) => (
-              <NotebookCard key={notebook.id} id={notebook.id} title={notebook.title} />
+              <NotebookCard
+                key={notebook.id}
+                id={notebook.id}
+                title={notebook.title}
+                sourceCount={notebook.sourceCount}
+              />
             ))}
           </ul>
         )}
@@ -33,16 +38,32 @@ export default async function NotebooksPage() {
   )
 }
 
-// Handed the two fields it shows rather than the whole notebook: nothing else on the record is
-// the reader's business, and a card that never holds the rest cannot one day render it.
-function NotebookCard({ id, title }: { id: string; title: string }) {
+// Handed the fields it shows rather than the whole notebook: nothing else on the record is the
+// reader's business, and a card that never holds the rest cannot one day render it.
+function NotebookCard({
+  id,
+  title,
+  sourceCount,
+}: {
+  id: string
+  title: string
+  sourceCount: number
+}) {
   return (
     <li className="rounded-lg border">
       <Link href={`/notebooks/${id}`} className="hover:bg-accent flex flex-col gap-1 p-4">
         <span className="font-medium">{title}</span>
+        <span className="text-muted-foreground text-sm">{howManySources(sourceCount)}</span>
       </Link>
     </li>
   )
+}
+
+/** A notebook with nothing in it says so, rather than counting to zero at the reader. */
+function howManySources(sourceCount: number): string {
+  if (sourceCount === 0) return 'No sources yet'
+
+  return sourceCount === 1 ? '1 source' : `${sourceCount} sources`
 }
 
 /** What a reader with nothing on their list is shown instead of an empty grid. */

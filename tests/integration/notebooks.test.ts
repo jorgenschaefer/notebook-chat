@@ -29,7 +29,9 @@ describe('a notebook someone creates', () => {
     const created = await createNotebookOwnedBy(owner, 'Roman aqueducts')
 
     expect(created.title).toBe('Roman aqueducts')
-    expect(await getNotebooksOwnedBy(owner)).toEqual([created])
+    expect(await getNotebooksOwnedBy(owner)).toEqual([
+      { id: created.id, title: 'Roman aqueducts', sourceCount: 0 },
+    ])
   })
 
   it('carries what a notebook is outside the module that stores it, and nothing more', async () => {
@@ -56,6 +58,20 @@ describe('a notebook someone creates', () => {
     const created = await createNotebookOwnedBy(owner, 'Roman aqueducts')
 
     expect(await getNotebookOwnedBy(owner, created.id)).toEqual(created)
+  })
+
+  it('is at the top of the list, above the ones made before it', async () => {
+    await createNotebookOwnedBy(owner, 'Roman roads')
+    await createNotebookOwnedBy(owner, 'Roman aqueducts')
+    await createNotebookOwnedBy(owner, 'Roman baths')
+
+    const mine = await getNotebooksOwnedBy(owner)
+
+    expect(mine.map((notebook) => notebook.title)).toEqual([
+      'Roman baths',
+      'Roman aqueducts',
+      'Roman roads',
+    ])
   })
 })
 
