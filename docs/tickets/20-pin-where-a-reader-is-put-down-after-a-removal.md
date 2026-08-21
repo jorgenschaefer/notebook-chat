@@ -1,6 +1,6 @@
 ---
 id: 20
-status: todo
+status: done
 depends_on: []
 spec: ../notebooklm-mvp.md
 spec_hash: 6ff7fff9bec6
@@ -77,3 +77,34 @@ Contract: the finding is resolved and every existing test still passes.
 - The new test must fail against a hook that calls `whenItIsGone` before the staleness check, and
   pass against the hook as it stands. Write it RED that way round rather than only checking it
   goes green.
+
+## Record
+Built in `d3a1f27`.
+
+### Decisions
+- `useConfirmedRemoval.test.ts:96` — the ticket names one test, for the walked-away half. Chose to
+  pin the stayed-for half in the hook's own suite too: `not.toHaveBeenCalled()` is satisfied by a
+  hook that never calls the callback, so without its counterpart here the new test would pass
+  against a hook that had lost the behaviour entirely. Rejected leaving it to `sourceList.test.tsx`
+  — that pin lives a layer away, and the ticket's own reasoning is that the ordering lives in the
+  hook.
+- `useConfirmedRemoval.test.ts:114` — added a case for a caller that passes no `whenItIsGone` at
+  all. The optional call is live production behaviour (`deleteNotebookMenu.tsx` and
+  `conversation.tsx` both omit the callback) and nothing in the repo pinned it: making it
+  unconditional left the suite green apart from unhandled rejections attributed to other files.
+- `useConfirmedRemoval.test.ts:53` — gave the dialog opened after a walked-away one a subject of
+  its own. Both pre-existing tests confirmed the same notebook twice, so `beingConfirmed` could not
+  tell the dialog the reader is standing in from the one they left.
+
+### Unresolved
+- The code review asked for the happy path to open the file ahead of the edge cases, per the
+  stepdown rule. Declined: the describes follow the order `removeIt` itself runs — nothing
+  confirmed, then walked away, then the removal that lands — and reordering would churn tests this
+  ticket otherwise leaves alone.
+- It also asked for `drivenByHand` to take an optional flag so the no-callback test could use the
+  helper. Declined as YAGNI for one caller: a boolean toggling whether a parameter is passed reads
+  worse than the two lines it saves.
+- `useConfirmedRemoval.ts:49` bumps `removalsBegun` when a removal starts, guarding a same-tick
+  double dispatch, and nothing in the repo pins it — removing the bump leaves the suite green. Left
+  alone: it is a different behaviour from the one this ticket pins, and `confirmDialog.tsx:78`
+  disables the button while a removal is under way.
