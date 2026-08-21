@@ -1,9 +1,12 @@
 import { notFound } from 'next/navigation'
-import { getNotebookOwnedBy, getSourcesInNotebookOwnedBy } from '@/lib/notebooks/notebookStore'
+import {
+  getConversationInNotebookOwnedBy,
+  getNotebookOwnedBy,
+  getSourcesInNotebookOwnedBy,
+} from '@/lib/notebooks/notebookStore'
 import { AppShell } from '../appShell'
 import { requireSignedInUserId } from '../requireSignedInUserId'
-import { AddSourceDialog } from './addSourceDialog'
-import { SourceList } from './sourceList'
+import { NotebookPanes } from './notebookPanes'
 
 export default async function NotebookPage({
   params,
@@ -20,34 +23,29 @@ export default async function NotebookPage({
     notFound()
   }
 
-  // Read after the notebook rather than beside it: there is nothing to list for a notebook that
+  // Read after the notebook rather than beside it: there is nothing to show for a notebook that
   // is not this reader's, and asking for it anyway is a query made on their behalf against a
-  // notebook they were about to be told does not exist.
-  const sources = await getSourcesInNotebookOwnedBy(ownerId, notebook.id)
+  // notebook they were about to be told does not exist. The two panes are read together, though,
+  // because neither has anything to say about the other.
+  const [sources, conversation] = await Promise.all([
+    getSourcesInNotebookOwnedBy(ownerId, notebook.id),
+    getConversationInNotebookOwnedBy(ownerId, notebook.id),
+  ])
 
-  // No list at all means the notebook went between the two reads, which leaves nothing to render
-  // a pane around - and the reader is told what they would have been told a moment later anyway.
-  if (!sources) {
+  // No list at all means the notebook went between the reads, which leaves nothing to render a
+  // pane around - and the reader is told what they would have been told a moment later anyway.
+  if (!sources || !conversation) {
     notFound()
   }
 
   return (
     <AppShell notebookTitle={notebook.title}>
       <main className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-6 px-6 py-6 md:grid-cols-3">
-        <section aria-labelledby="sources" className="flex flex-col gap-3 md:col-span-1">
-          <div className="flex items-center justify-between gap-3">
-            <h2 id="sources" className="text-sm font-semibold tracking-tight">
-              Sources
-            </h2>
-            <AddSourceDialog notebookId={notebook.id} />
-          </div>
-          <SourceList notebookId={notebook.id} sources={sources} />
-        </section>
-        <section aria-labelledby="conversation" className="flex flex-col gap-3 md:col-span-2">
-          <h2 id="conversation" className="text-sm font-semibold tracking-tight">
-            Conversation
-          </h2>
-        </section>
+        <NotebookPanes
+          notebookId={notebook.id}
+          sources={sources}
+          conversation={conversation}
+        />
       </main>
     </AppShell>
   )

@@ -5,22 +5,25 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentUserId } from '@/lib/auth/currentUser'
 import {
+  getConversationInNotebookOwnedBy,
   getNotebookOwnedBy,
   getSourcesInNotebookOwnedBy,
+  type ConversationTurn,
   type ListedSource,
 } from '@/lib/notebooks/notebookStore'
+import { NotebookPanes } from './notebookPanes'
 import NotebookPage from './page'
-import { SourceList } from './sourceList'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserId: vi.fn() }))
 vi.mock('@/lib/notebooks/notebookStore', () => ({
+  getConversationInNotebookOwnedBy: vi.fn(),
   getNotebookOwnedBy: vi.fn(),
   getSourcesInNotebookOwnedBy: vi.fn(),
 }))
-// Wrapped rather than replaced: the pane below is rendered by the real list, and what the page
-// handed it is read off the wrapper.
-vi.mock('./sourceList', async (importOriginal) => ({
-  SourceList: vi.fn((await importOriginal<typeof import('./sourceList')>()).SourceList),
+// Wrapped rather than replaced: the panes below are rendered by the real ones, and what the page
+// handed them is read off the wrapper.
+vi.mock('./notebookPanes', async (importOriginal) => ({
+  NotebookPanes: vi.fn((await importOriginal<typeof import('./notebookPanes')>()).NotebookPanes),
 }))
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(() => {
@@ -35,7 +38,8 @@ vi.mock('next/navigation', () => ({
 const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
 const getNotebookOwnedByStub = vi.mocked(getNotebookOwnedBy)
 const getSourcesInNotebookOwnedByStub = vi.mocked(getSourcesInNotebookOwnedBy)
-const sourceListStub = vi.mocked(SourceList)
+const getConversationInNotebookOwnedByStub = vi.mocked(getConversationInNotebookOwnedBy)
+const notebookPanesStub = vi.mocked(NotebookPanes)
 const notFoundStub = vi.mocked(notFound)
 const redirectStub = vi.mocked(redirect)
 
@@ -55,7 +59,9 @@ beforeEach(() => {
   })
   getSourcesInNotebookOwnedByStub.mockReset()
   getSourcesInNotebookOwnedByStub.mockResolvedValue([])
-  sourceListStub.mockClear()
+  getConversationInNotebookOwnedByStub.mockReset()
+  getConversationInNotebookOwnedByStub.mockResolvedValue([])
+  notebookPanesStub.mockClear()
   notFoundStub.mockClear()
   redirectStub.mockClear()
 })
@@ -161,7 +167,7 @@ describe('the sources a notebook holds', () => {
   it('are watched for the notebook they are in, so what arrives arrives on this list', async () => {
     await openTheSourcesPane()
 
-    expect(sourceListStub.mock.calls[0][0]).toMatchObject({ notebookId: 'aqueducts' })
+    expect(notebookPanesStub.mock.calls[0][0]).toMatchObject({ notebookId: 'aqueducts' })
   })
 
   it('are added from the pane that lists them, rather than from somewhere else', async () => {
@@ -182,5 +188,41 @@ describe('the sources a notebook holds', () => {
 
     await expect(openNotebook('somebody-elses-notebook')).rejects.toThrow('not found')
     expect(getSourcesInNotebookOwnedByStub).not.toHaveBeenCalled()
+  })
+})
+
+describe('the conversation a notebook holds', () => {
+  const said = (body: string): ConversationTurn => ({ id: body, author: 'USER', body })
+
+  it('is read for the reader who opened it, and for the notebook they opened', async () => {
+    await openNotebook('aqueducts')
+
+    expect(getConversationInNotebookOwnedByStub).toHaveBeenCalledWith(
+      'the-signed-in-user',
+      'aqueducts',
+    )
+  })
+
+  it('is shown in the pane the notebook keeps for it', async () => {
+    getConversationInNotebookOwnedByStub.mockResolvedValue([said('Who built them?')])
+
+    document.body.innerHTML = renderToStaticMarkup(await openNotebook())
+    const pane = screen.getByRole('region', { name: 'Conversation' })
+
+    expect(within(pane).getByText('Who built them?')).toBeDefined()
+  })
+
+  it('is a notebook that is not there when there is none to read, not an empty pane', async () => {
+    getConversationInNotebookOwnedByStub.mockResolvedValue(null)
+
+    await expect(openNotebook()).rejects.toThrow('not found')
+    expect(notFoundStub).toHaveBeenCalled()
+  })
+
+  it('is not looked for at all when the notebook is not the reader’s to open', async () => {
+    getNotebookOwnedByStub.mockResolvedValue(null)
+
+    await expect(openNotebook('somebody-elses-notebook')).rejects.toThrow('not found')
+    expect(getConversationInNotebookOwnedByStub).not.toHaveBeenCalled()
   })
 })

@@ -2,30 +2,22 @@
 
 import type { ListedSource, SourceStatus } from '@/lib/notebooks/notebookStore'
 import { isStillOnItsWay } from '@/lib/sources/sourceStatus'
-import { useSourcesInNotebook } from './useSourcesInNotebook'
 
-export function SourceList({
-  notebookId,
-  sources,
-}: {
-  notebookId: string
-  sources: ListedSource[]
-}) {
-  const shown = useSourcesInNotebook(notebookId, sources)
-
+/** What a notebook holds, as far as the pane around it last knew. */
+export function SourceList({ sources }: { sources: ListedSource[] }) {
   // Whatever is in it is spoken as it changes rather than only shown: a source arriving is a
   // change nobody asked for at the moment it happens. The region wraps the empty state too, so
   // that it is already in place when the first source arrives - one introduced along with what
   // it holds announces nothing.
   return (
     <div aria-live="polite">
-      {shown.length === 0 ? (
+      {sources.length === 0 ? (
         <p className="text-muted-foreground rounded-lg border border-dashed p-4 text-sm">
           Paste in some text, and this notebook will answer questions from it.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {shown.map((source) => (
+          {sources.map((source) => (
             <li
               key={source.id}
               className="flex items-center justify-between gap-3 rounded-lg border p-3"

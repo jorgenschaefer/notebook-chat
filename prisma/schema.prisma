@@ -26,8 +26,9 @@ model Notebook {
   title               String
   fileSearchStoreName String?
   createdAt           DateTime @default(now())
-  owner               User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner               User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   sources             Source[]
+  messages            Message[]
 
   /// The list a user opens: their own notebooks, newest first.
   @@index([ownerId, createdAt])
@@ -97,4 +98,32 @@ enum SourceStatus {
   INDEXING
   READY
   FAILED
+}
+
+/// One turn in a notebook's conversation, authored by the user who asked or by the assistant
+/// that answered. Append-only: a turn is never edited, and the only removal there is takes the
+/// notebook's whole conversation at once.
+///
+/// `createdAt` is the moment the exchange was written down, shared by both of its turns, which
+/// is what keeps a question and its answer together when two are asked at once and answered
+/// seconds apart. It is written rather than defaulted because a default is filled in per
+/// statement as each row is built, so the two turns of one exchange would land milliseconds
+/// apart and another exchange could settle between them. Within their shared moment the author
+/// is what orders the pair, so `USER` is declared ahead of `ASSISTANT`: a Postgres enum sorts in
+/// the order it was declared.
+model Message {
+  id         String        @id @default(cuid(2))
+  notebookId String
+  author     MessageAuthor
+  body       String
+  createdAt  DateTime
+  notebook   Notebook      @relation(fields: [notebookId], references: [id], onDelete: Cascade)
+
+  /// The conversation a notebook shows, oldest turn first.
+  @@index([notebookId, createdAt])
+}
+
+enum MessageAuthor {
+  USER
+  ASSISTANT
 }

@@ -1,3 +1,4 @@
+import { canBeStored } from '@/lib/text/storableText'
 import { readTitle } from '@/lib/titles/title'
 
 /**
@@ -5,15 +6,6 @@ import { readTitle } from '@/lib/titles/title'
  * a notebook's share of the search index by itself.
  */
 export const MAXIMUM_PASTED_BODY_LENGTH = 200_000
-
-/**
- * The one character a pasted document may not carry. Everything else a real document is laid out
- * with stays - line breaks, tabs, the form feed a page break arrives as - because a body is not
- * the single line a title is. A NUL byte is different in kind: a Postgres text column cannot hold
- * one at all, so a paste carrying one is refused here rather than failing at the write, where the
- * reader would be told nothing they could act on.
- */
-const CANNOT_BE_STORED = /\u0000/
 
 /** A source a user made by pasting: what they called it, and what they pasted. */
 export interface PastedTextSource {
@@ -53,7 +45,9 @@ export function readPastedTextSource(submitted: unknown): PastedTextSourceReadin
     return { accepted: false, message: 'Paste the text you want to ask questions about.' }
   }
 
-  if (CANNOT_BE_STORED.test(body)) {
+  // Refused here rather than failing at the write, where the reader would be told nothing they
+  // could act on.
+  if (!canBeStored(body)) {
     return {
       accepted: false,
       message: 'Paste plain text: this carries a character that cannot be stored.',

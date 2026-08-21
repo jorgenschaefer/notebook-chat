@@ -22,7 +22,8 @@ import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 /**
  * The records one user owns, which another user is driven at every route against. Later work
- * adds a message id and a citation id beside these two.
+ * adds a citation id beside these two. A message needs none: a conversation is reached through
+ * the notebook that holds it, so a notebook id is the whole of what addresses one.
  */
 interface RecordsOfAnotherUser {
   notebookId: string
@@ -52,6 +53,17 @@ const OWNED_ROUTES: OwnedRoute[] = [
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ title: 'a source of mine', body: 'in a notebook of theirs' }),
+      }),
+    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
+  },
+  {
+    path: 'app/api/notebooks/[notebookId]/chat/route.ts',
+    method: 'POST',
+    requestAgainst: ({ notebookId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'What is in their notebook?' }),
       }),
     routeParametersFrom: ({ notebookId }) => ({ notebookId }),
   },

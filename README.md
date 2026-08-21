@@ -192,7 +192,10 @@ were already right.
 **Answers are not streamed.** Chat buffers the complete response and shows a spinner. This makes
 the write atomic and removes the partial-persistence problem a torn stream creates, at the cost
 of perceived latency, and it caps answer length at whatever fits inside the chat route's
-`maxDuration`.
+`maxDuration` of 60 seconds. Three deadlines sit inside one another so that a slow generation
+always ends as something the reader can send again rather than as a truncated answer: the model
+call is abandoned after 50 seconds, the browser gives up on the request after 55, and the
+function itself is allowed 60.
 
 **Conversation context is unbounded.** Every previous turn in a notebook is sent with each new
 question. There is no window, no summarisation, and no token budget, so a long conversation gets

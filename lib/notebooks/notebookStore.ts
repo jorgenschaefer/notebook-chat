@@ -339,3 +339,147 @@ export async function getSourceAwaitingItsUploadOwnedBy(
 
   return source?.blobPathname ? { id: source.id, blobPathname: source.blobPathname } : null
 }
+
+/** Who a turn in a conversation was written by. */
+export type MessageAuthor = 'USER' | 'ASSISTANT'
+
+/**
+ * One turn of a notebook's conversation as a reader sees it.
+ *
+ * This is what leaves the server when a browser asks or is answered, so its fields are named one
+ * by one rather than taken from the row wholesale - and nothing a column added later brings with
+ * it arrives on a reader's screen by accident.
+ */
+export interface ConversationTurn {
+  id: string
+  author: MessageAuthor
+  body: string
+}
+
+const conversationTurnColumns = { id: true, author: true, body: true } as const
+
+/**
+ * By the moment the exchange was written and then by who spoke, because both turns of one
+ * exchange share that moment: the author is what puts the question ahead of the answer, and it
+ * does so because the two are declared in that order and a Postgres enum sorts as it was declared.
+ */
+const conversationOrder = [{ createdAt: 'asc' as const }, { author: 'asc' as const }]
+
+/**
+ * The conversation one notebook holds, oldest turn first - or nothing at all when the notebook
+ * is not this reader's.
+ *
+ * Read through the notebook rather than by its id, so that a notebook nobody may read is a
+ * different answer from a notebook nobody has asked anything of yet.
+ */
+export async function getConversationInNotebookOwnedBy(
+  ownerId: string,
+  notebookId: string,
+): Promise<ConversationTurn[] | null> {
+  const notebook = await prisma.notebook.findFirst({
+    where: { id: notebookId, ownerId },
+    select: {
+      messages: { orderBy: conversationOrder, select: conversationTurnColumns },
+    },
+  })
+
+  return notebook?.messages ?? null
+}
+
+/**
+ * What answering a question needs to know about the notebook it is about: the File Search store
+ * the answer must come from, how many of its sources are ready to be questioned, and the
+ * conversation the question is being asked at the end of.
+ *
+ * All three in one read, so there is one moment the notebook is looked at rather than several
+ * that can disagree with each other about whether it is still there. The store name is reached
+ * for through the notebook named in the request and filtered by its owner, which is what makes
+ * it structurally impossible to answer out of anybody else's index.
+ */
+export interface NotebookToQuestion {
+  fileSearchStoreName: string | null
+  readySources: number
+  conversation: ConversationTurn[]
+}
+
+/** Nothing at all when the notebook is not this asker's, exactly as a made-up id would be. */
+export async function getNotebookToQuestionOwnedBy(
+  ownerId: string,
+  notebookId: string,
+): Promise<NotebookToQuestion | null> {
+  const notebook = await prisma.notebook.findFirst({
+    where: { id: notebookId, ownerId },
+    select: {
+      fileSearchStoreName: true,
+      // Counted by the database rather than by loading the sources: what is being asked is
+      // whether there is anything to answer from, not what any of it says.
+      _count: { select: { sources: { where: { status: 'READY' } } } },
+      messages: { orderBy: conversationOrder, select: conversationTurnColumns },
+    },
+  })
+
+  if (!notebook) {
+    return null
+  }
+
+  return {
+    fileSearchStoreName: notebook.fileSearchStoreName,
+    readySources: notebook._count.sources,
+    conversation: notebook.messages,
+  }
+}
+
+/** An exchange as it is written down: what was asked, and what came back. */
+export interface AnsweredQuestionToRecord {
+  question: string
+  answer: string
+}
+
+/**
+ * Writes down both turns of one exchange at once, and answers with them - or with nothing when
+ * the notebook is not this asker's, or has gone while the answer was being generated.
+ *
+ * One transaction, because the pair is the unit: an answer with no question in front of it, or a
+ * question that was never answered, is a conversation nobody could read. Nothing partial can be
+ * left behind, which is what buffering the whole answer rather than streaming it buys.
+ *
+ * Both turns are stamped with the one moment the exchange was written at, rather than with the
+ * moment each was said. That is what keeps a pair a pair: two questions asked at once from two
+ * tabs are answered seconds apart, and turns stamped as they were said would read back as two
+ * questions followed by two answers - which is not a conversation, and is not something to hand
+ * the model with the next question either. The stamp is taken here rather than left to the
+ * column's default because a default is filled in per statement as each row is built, which
+ * would put the two turns of one exchange milliseconds apart and let another settle between them.
+ */
+export async function recordAnsweredQuestionInNotebookOwnedBy(
+  ownerId: string,
+  notebookId: string,
+  answered: AnsweredQuestionToRecord,
+): Promise<ConversationTurn[] | null> {
+  return prisma.$transaction(async (transaction) => {
+    const notebook = await transaction.notebook.findFirst({
+      where: { id: notebookId, ownerId },
+      select: { id: true },
+    })
+
+    if (!notebook) {
+      return null
+    }
+
+    const writtenAt = new Date()
+
+    // Written one after the other rather than in one statement, so the order they are answered
+    // in is the order they were written in rather than an order the database happened to return.
+    const asked = await transaction.message.create({
+      data: { notebookId, author: 'USER', body: answered.question, createdAt: writtenAt },
+      select: conversationTurnColumns,
+    })
+
+    const answer = await transaction.message.create({
+      data: { notebookId, author: 'ASSISTANT', body: answered.answer, createdAt: writtenAt },
+      select: conversationTurnColumns,
+    })
+
+    return [asked, answer]
+  })
+}
