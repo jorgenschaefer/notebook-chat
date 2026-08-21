@@ -70,7 +70,7 @@ if the suite is green. Seeding is a deliberate hand-run step afterwards, not a b
 ## Running the tests
 
 ```bash
-DATABASE_URL='postgresql://unused' npm run test:unit   # 613 tests, no database touched
+DATABASE_URL='postgresql://unused' npm run test:unit   # the unit layer, no database touched
 npm run check                                          # the full gate: typecheck, lint, both layers
 ```
 
@@ -78,8 +78,8 @@ npm run check                                          # the full gate: typechec
 
 **The unit layer needs `DATABASE_URL` set, but never connects.** Several modules build the Prisma
 client at import time and it refuses to be built without a connection string, so any string will
-do — the tests that would use it are all in the other layer. An unset variable fails six files
-before a single test runs, which reads like a broken suite rather than a missing variable.
+do — the tests that would use it are all in the other layer. An unset variable fails six files,
+which reads like a broken suite rather than a missing variable.
 
 **The integration layer needs a real database of its own, and a production build on disk.** It
 drives the route handlers against Postgres, and it greps the built client bundle for credentials.
