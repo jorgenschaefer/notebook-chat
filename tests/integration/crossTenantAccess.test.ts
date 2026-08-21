@@ -10,7 +10,12 @@ import {
   type Notebook,
 } from '@/lib/notebooks/notebookStore'
 import { filesUnder, isGenerated, isTest } from './projectFiles'
-import { allRouteHandlers, importRouteHandlers, queueConsumers } from './routeHandlers'
+import {
+  allRouteHandlers,
+  importRouteHandlers,
+  methodsAnsweredOnDisk,
+  queueConsumers,
+} from './routeHandlers'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 /**
@@ -29,6 +34,13 @@ interface RecordsOfAnotherUser {
  * the test, so a route that reads an owned record cannot arrive without saying how to reach it.
  */
 const OWNED_ROUTES: OwnedRoute[] = [
+  {
+    path: 'app/api/notebooks/[notebookId]/sources/route.ts',
+    method: 'GET',
+    requestAgainst: ({ notebookId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}/sources`),
+    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
+  },
   {
     path: 'app/api/notebooks/[notebookId]/sources/route.ts',
     method: 'POST',
@@ -219,15 +231,19 @@ describe('the registry the check is driven from', () => {
     expect(allRouteHandlers.length).toBeGreaterThan(0)
   })
 
-  it('accounts for every route handler in the application', () => {
-    const accountedFor = [
-      ...OWNED_ROUTES.map((route) => route.path),
-      ...COLLECTION_ROUTES.map((route) => route.path),
-      ...ROUTES_THAT_OWN_NOTHING,
-      ...queueConsumers,
-    ]
+  it('accounts for every method every route handler answers, not merely every route', async () => {
+    const accountedFor = [...OWNED_ROUTES, ...COLLECTION_ROUTES].map(
+      (route) => `${route.method} ${route.path}`,
+    )
+    // Exempt whatever they answer: a route with no owner to scope to has none on any method.
+    const exempt = [...ROUTES_THAT_OWN_NOTHING, ...queueConsumers]
 
-    expect(allRouteHandlers.filter((route) => !accountedFor.includes(route))).toEqual([])
+    const unaccountedFor = (await methodsAnsweredOnDisk())
+      .filter(({ route }) => !exempt.includes(route))
+      .map(({ method, route }) => `${method} ${route}`)
+      .filter((answered) => !accountedFor.includes(answered))
+
+    expect(unaccountedFor).toEqual([])
   })
 
   it('names only routes that exist, so a deleted one does not sit here proving nothing', () => {

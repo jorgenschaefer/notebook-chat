@@ -39,3 +39,29 @@ export const queueConsumers = Object.entries(vercelConfiguration.functions ?? {}
 export async function importRouteHandlers(route: string): Promise<Record<string, unknown>> {
   return import(/* @vite-ignore */ pathToFileURL(join(process.cwd(), route)).href)
 }
+
+/**
+ * The methods a route file answers by exporting a handler of that name. Next answers `HEAD`
+ * itself from an exported `GET`, and `OPTIONS` from what a file exports, so neither is a handler
+ * on disk and neither can be checked by looking for one.
+ */
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+
+/**
+ * What each route on disk answers, method by method - which is how the framework decides it,
+ * from what the file exports. A route gains a method by being edited rather than by being
+ * created, so a table checked path by path would let the second one through unexamined.
+ */
+export async function methodsAnsweredOnDisk(): Promise<{ method: string; route: string }[]> {
+  const answered = await Promise.all(
+    allRouteHandlers.map(async (route) => {
+      const handlers = await importRouteHandlers(route)
+
+      return HTTP_METHODS.filter((method) => typeof handlers[method] === 'function').map(
+        (method) => ({ method, route }),
+      )
+    }),
+  )
+
+  return answered.flat()
+}

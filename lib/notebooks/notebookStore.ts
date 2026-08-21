@@ -77,27 +77,29 @@ export type SourceKind = 'PDF' | 'TEXT'
  */
 export type SourceStatus = 'PENDING' | 'INDEXING' | 'READY' | 'FAILED'
 
-/** A source as the notebook that holds it shows it. */
-export interface Source {
+/**
+ * A source as the notebook holding it shows it: what it is, how far it has got, and why it
+ * stopped if it did.
+ *
+ * This is also what leaves the server when a browser asks how far a source has got, so its
+ * fields are named one by one rather than taken from the row wholesale: no pasted body, which
+ * would put a whole document on every row, no Blob pathname and no document name, which are the
+ * store's business and never a reader's - and nothing a column added later brings with it.
+ */
+export interface ListedSource {
   id: string
   title: string
   kind: SourceKind
   status: SourceStatus
   errorMessage: string | null
-  createdAt: Date
 }
 
-/**
- * What a source is on a list: no pasted body, which would put a whole document on every row, and
- * no Blob pathname or document name, which are the store's business and never a reader's.
- */
-const sourceColumns = {
+const listedSourceColumns = {
   id: true,
   title: true,
   kind: true,
   status: true,
   errorMessage: true,
-  createdAt: true,
 } as const
 
 /** A source as its owner submitted it, before anything has been attempted with it. */
@@ -108,7 +110,7 @@ export interface SourceDraft {
 }
 
 export type SourceCreation =
-  | { created: true; source: Source }
+  | { created: true; source: ListedSource }
   | { created: false; refusal: 'noSuchNotebook' | 'notebookIsFull' }
 
 /** A source together with the two things ingesting it needs: the body, and where to put it. */
@@ -156,23 +158,31 @@ export async function createSourceInNotebookOwnedBy(
 
     const source = await transaction.source.create({
       data: { notebookId, ...draft },
-      select: sourceColumns,
+      select: listedSourceColumns,
     })
 
     return { created: true, source }
   })
 }
 
-/** Oldest first, which is the order they were added in and the order they are shown in. */
+/**
+ * The sources one notebook holds, oldest first, which is the order they were added in and the
+ * order they are shown in - or nothing at all when the notebook is not this owner's.
+ *
+ * Read through the notebook rather than by its id, so that a notebook nobody may read is a
+ * different answer from a notebook holding nothing. The two are asked apart by whoever is
+ * answering for the list: one is a notebook that is not there, and the other is an empty pane.
+ */
 export async function getSourcesInNotebookOwnedBy(
   ownerId: string,
   notebookId: string,
-): Promise<Source[]> {
-  return prisma.source.findMany({
-    where: { notebookId, notebook: { ownerId } },
-    orderBy: { createdAt: 'asc' },
-    select: sourceColumns,
+): Promise<ListedSource[] | null> {
+  const notebook = await prisma.notebook.findFirst({
+    where: { id: notebookId, ownerId },
+    select: { sources: { orderBy: { createdAt: 'asc' }, select: listedSourceColumns } },
   })
+
+  return notebook?.sources ?? null
 }
 
 /**

@@ -7,11 +7,11 @@ import {
   getNotebooksOwnedBy,
   getSourceToIngestOwnedBy,
   getSourcesInNotebookOwnedBy,
+  type ListedSource,
   MAXIMUM_SOURCES_PER_NOTEBOOK,
   recordSourceIndexed,
   recordSourceIngestionFailed,
   startIngestingSource,
-  type Source,
 } from '@/lib/notebooks/notebookStore'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
@@ -25,7 +25,7 @@ let notebookId = ''
 const pastedText = (title: string) => ({ title, kind: 'TEXT' as const, textBody: 'The arches …' })
 
 /** The source itself, or a thrown refusal, for the cases that are not about being refused. */
-async function addPastedText(ownerId: string, toNotebook: string, title: string): Promise<Source> {
+async function addPastedText(ownerId: string, toNotebook: string, title: string): Promise<ListedSource> {
   const creation = await createSourceInNotebookOwnedBy(ownerId, toNotebook, pastedText(title))
 
   if (!creation.created) throw new Error(`the source was refused: ${creation.refusal}`)
@@ -58,25 +58,33 @@ describe('a source somebody adds to their notebook', () => {
 
     const listed = await getSourcesInNotebookOwnedBy(owner, notebookId)
 
-    expect(listed.map((source) => source.title)).toEqual([
+    expect(listed?.map((source) => source.title)).toEqual([
       'Aqueduct maintenance',
       'Arch construction',
     ])
   })
 
-  it('carries no pasted body onto that list, which would be the whole document on every row', async () => {
+  it('carries onto that list what a reader is shown of it, and nothing else at all', async () => {
     await addPastedText(owner, notebookId, 'Aqueduct maintenance')
 
-    const [listed] = await getSourcesInNotebookOwnedBy(owner, notebookId)
+    const listed = await getSourcesInNotebookOwnedBy(owner, notebookId)
 
-    expect(Object.keys(listed).sort()).toEqual([
-      'createdAt',
+    // No pasted body, which would put the whole document on every row; no Blob pathname and no
+    // document name, which are the store's business; and nothing else a column added later
+    // brings with it. The list is what a browser is handed, so its fields are named one by one.
+    expect(Object.keys(listed?.[0] ?? {}).sort()).toEqual([
       'errorMessage',
       'id',
       'kind',
       'status',
       'title',
     ])
+  })
+
+  it('leaves an empty list behind on a notebook of the reader’s that holds nothing', async () => {
+    const empty = await createNotebookOwnedBy(owner, 'Roman roads')
+
+    expect(await getSourcesInNotebookOwnedBy(owner, empty.id)).toEqual([])
   })
 
   it('counts towards what the notebook list shows beside its title', async () => {
@@ -170,7 +178,7 @@ describe('a source added to somebody else’s notebook', () => {
 })
 
 describe('a source belonging to somebody else', () => {
-  let theirs: Source
+  let theirs: ListedSource
   let theirNotebookId = ''
 
   beforeEach(async () => {
@@ -179,7 +187,10 @@ describe('a source belonging to somebody else', () => {
   })
 
   it('is not on my notebook’s list, nor reachable by asking for their notebook', async () => {
-    expect(await getSourcesInNotebookOwnedBy(owner, theirNotebookId)).toEqual([])
+    // Nothing at all rather than an empty list: a notebook of somebody else's is not a notebook
+    // holding no sources, and answering the two the same way would make a reader of the list
+    // unable to tell a notebook that is not theirs from one they have not filled yet.
+    expect(await getSourcesInNotebookOwnedBy(owner, theirNotebookId)).toBeNull()
   })
 
   it('is not there to be ingested on my behalf', async () => {
@@ -200,7 +211,7 @@ describe('a source belonging to somebody else', () => {
 })
 
 describe('a source on its way into the search index', () => {
-  let source: Source
+  let source: ListedSource
 
   beforeEach(async () => {
     source = await addPastedText(owner, notebookId, 'Aqueduct maintenance')

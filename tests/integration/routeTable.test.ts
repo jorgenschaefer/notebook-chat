@@ -3,7 +3,12 @@ import { dirname, relative, resolve } from 'node:path'
 import { NextRequest } from 'next/server'
 import { describe, expect, it } from 'vitest'
 import { filesUnder, isGenerated, isTest } from './projectFiles'
-import { allRouteHandlers, importRouteHandlers, queueConsumers } from './routeHandlers'
+import {
+  allRouteHandlers,
+  HTTP_METHODS,
+  importRouteHandlers,
+  queueConsumers,
+} from './routeHandlers'
 
 /**
  * The routes that answer a request carrying no session, and the reason each one may.
@@ -22,8 +27,6 @@ const routesThatMustRefuseAStranger = allRouteHandlers.filter(
   (route) =>
     !ROUTES_THAT_ANSWER_WITHOUT_A_SESSION.includes(route) && !queueConsumers.includes(route),
 )
-
-const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
 type RouteHandlers = Record<string, unknown>
 

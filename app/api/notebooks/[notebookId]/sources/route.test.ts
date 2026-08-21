@@ -1,16 +1,24 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentUserIdForRequest } from '@/lib/auth/currentUser'
-import { MAXIMUM_SOURCES_PER_NOTEBOOK } from '@/lib/notebooks/notebookStore'
+import {
+  getSourcesInNotebookOwnedBy,
+  MAXIMUM_SOURCES_PER_NOTEBOOK,
+} from '@/lib/notebooks/notebookStore'
 import { addPastedTextSourceToNotebook } from '@/lib/sources/addPastedTextSourceToNotebook'
-import { POST } from './route'
+import { GET, POST } from './route'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserIdForRequest: vi.fn() }))
+vi.mock('@/lib/notebooks/notebookStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/notebooks/notebookStore')>()),
+  getSourcesInNotebookOwnedBy: vi.fn(),
+}))
 vi.mock('@/lib/sources/addPastedTextSourceToNotebook', () => ({
   addPastedTextSourceToNotebook: vi.fn(),
 }))
 
 const getCurrentUserIdForRequestStub = vi.mocked(getCurrentUserIdForRequest)
+const getSourcesInNotebookOwnedByStub = vi.mocked(getSourcesInNotebookOwnedBy)
 const addPastedTextSourceToNotebookStub = vi.mocked(addPastedTextSourceToNotebook)
 
 const notebookId = 'the-notebook'
@@ -28,7 +36,25 @@ function addSourceRequest(body: unknown): [NextRequest, { params: Promise<{ note
   return [request, { params: Promise.resolve({ notebookId }) }]
 }
 
+function howFarTheSourcesHaveGotRequest(): [
+  NextRequest,
+  { params: Promise<{ notebookId: string }> },
+] {
+  return [
+    new NextRequest(`https://notebooklm.example/api/notebooks/${notebookId}/sources`),
+    { params: Promise.resolve({ notebookId }) },
+  ]
+}
+
 const pastedText = { title: 'Aqueduct maintenance', body: 'The arches were laid in courses.' }
+
+const indexing = {
+  id: 'the-new-source',
+  title: 'Aqueduct maintenance',
+  kind: 'TEXT' as const,
+  status: 'INDEXING' as const,
+  errorMessage: null,
+}
 
 beforeEach(() => {
   getCurrentUserIdForRequestStub.mockReset()
@@ -37,6 +63,41 @@ beforeEach(() => {
   addPastedTextSourceToNotebookStub.mockResolvedValue({
     outcome: 'added',
     sourceId: 'the-new-source',
+  })
+  getSourcesInNotebookOwnedByStub.mockReset()
+  getSourcesInNotebookOwnedByStub.mockResolvedValue([indexing])
+})
+
+describe('how far the sources in a notebook have got', () => {
+  it('is read for the notebook named, and for whoever the session names', async () => {
+    await GET(...howFarTheSourcesHaveGotRequest())
+
+    expect(getSourcesInNotebookOwnedByStub).toHaveBeenCalledWith('the-signed-in-user', notebookId)
+  })
+
+  it('is answered as the list itself, which is what the reader is watching change', async () => {
+    const response = await GET(...howFarTheSourcesHaveGotRequest())
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ sources: [indexing] })
+  })
+
+  it('is nothing to answer without a session, and nothing to look up either', async () => {
+    getCurrentUserIdForRequestStub.mockResolvedValue(null)
+
+    const response = await GET(...howFarTheSourcesHaveGotRequest())
+
+    expect(response.status).toBe(401)
+    expect(getSourcesInNotebookOwnedByStub).not.toHaveBeenCalled()
+  })
+
+  it('is a notebook that is not there when it is not the reader’s, never one that is theirs', async () => {
+    getSourcesInNotebookOwnedByStub.mockResolvedValue(null)
+
+    const response = await GET(...howFarTheSourcesHaveGotRequest())
+
+    expect(response.status).toBe(404)
+    await expect(response.text()).resolves.not.toMatch(/forbidden|belongs|another/i)
   })
 })
 

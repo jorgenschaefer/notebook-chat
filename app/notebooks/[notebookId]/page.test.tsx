@@ -7,14 +7,20 @@ import { getCurrentUserId } from '@/lib/auth/currentUser'
 import {
   getNotebookOwnedBy,
   getSourcesInNotebookOwnedBy,
-  type Source,
+  type ListedSource,
 } from '@/lib/notebooks/notebookStore'
 import NotebookPage from './page'
+import { SourceList } from './sourceList'
 
 vi.mock('@/lib/auth/currentUser', () => ({ getCurrentUserId: vi.fn() }))
 vi.mock('@/lib/notebooks/notebookStore', () => ({
   getNotebookOwnedBy: vi.fn(),
   getSourcesInNotebookOwnedBy: vi.fn(),
+}))
+// Wrapped rather than replaced: the pane below is rendered by the real list, and what the page
+// handed it is read off the wrapper.
+vi.mock('./sourceList', async (importOriginal) => ({
+  SourceList: vi.fn((await importOriginal<typeof import('./sourceList')>()).SourceList),
 }))
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(() => {
@@ -29,6 +35,7 @@ vi.mock('next/navigation', () => ({
 const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
 const getNotebookOwnedByStub = vi.mocked(getNotebookOwnedBy)
 const getSourcesInNotebookOwnedByStub = vi.mocked(getSourcesInNotebookOwnedBy)
+const sourceListStub = vi.mocked(SourceList)
 const notFoundStub = vi.mocked(notFound)
 const redirectStub = vi.mocked(redirect)
 
@@ -48,18 +55,18 @@ beforeEach(() => {
   })
   getSourcesInNotebookOwnedByStub.mockReset()
   getSourcesInNotebookOwnedByStub.mockResolvedValue([])
+  sourceListStub.mockClear()
   notFoundStub.mockClear()
   redirectStub.mockClear()
 })
 
-function source(title: string): Source {
+function source(title: string): ListedSource {
   return {
     id: title.toLowerCase().replaceAll(' ', '-'),
     title,
     kind: 'TEXT',
     status: 'READY',
     errorMessage: null,
-    createdAt: new Date('2026-08-20T12:00:00.000Z'),
   }
 }
 
@@ -151,10 +158,23 @@ describe('the sources a notebook holds', () => {
     expect(within(await openTheSourcesPane()).getByText('Indexing')).toBeDefined()
   })
 
+  it('are watched for the notebook they are in, so what arrives arrives on this list', async () => {
+    await openTheSourcesPane()
+
+    expect(sourceListStub.mock.calls[0][0]).toMatchObject({ notebookId: 'aqueducts' })
+  })
+
   it('are added from the pane that lists them, rather than from somewhere else', async () => {
     const pane = await openTheSourcesPane()
 
     expect(within(pane).getByRole('button', { name: 'Add source' })).toBeDefined()
+  })
+
+  it('are a notebook that is not there when there is no list to read, not an empty pane', async () => {
+    getSourcesInNotebookOwnedByStub.mockResolvedValue(null)
+
+    await expect(openNotebook()).rejects.toThrow('not found')
+    expect(notFoundStub).toHaveBeenCalled()
   })
 
   it('are not looked for at all when the notebook is not the reader’s to open', async () => {
