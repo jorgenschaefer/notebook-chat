@@ -81,6 +81,7 @@ model Source {
   geminiDocumentName String?
   createdAt          DateTime     @default(now())
   notebook           Notebook     @relation(fields: [notebookId], references: [id], onDelete: Cascade)
+  citations          Citation[]
 
   /// The list a notebook shows, oldest first as they were added.
   @@index([notebookId, createdAt])
@@ -118,9 +119,44 @@ model Message {
   body       String
   createdAt  DateTime
   notebook   Notebook      @relation(fields: [notebookId], references: [id], onDelete: Cascade)
+  citations  Citation[]
 
   /// The conversation a notebook shows, oldest turn first.
   @@index([notebookId, createdAt])
+}
+
+/// What one stretch of an assistant's turn was grounded in: a passage of one source, the page it
+/// begins on when the source is a PDF, and where in the answer that stretch runs.
+///
+/// The passage is copied in when the turn is written down rather than looked up when it is read,
+/// because there is nowhere to look it up: the search index returns no document content, so this
+/// copy is the only readable one the system keeps of what the model was actually shown.
+///
+/// `sourceId` is nullable and the source is let go of rather than taken down with it, which is
+/// what lets a citation outlive the source it points at. Somebody reading an old answer after
+/// deleting a source is shown the passage it rested on and told the source is gone - which is
+/// worth more than the answer quietly losing the citations that made it checkable.
+///
+/// The offsets count bytes into the UTF-8 encoding of the answer, which is how they arrive, and
+/// they are what puts the marker back in place on a reload without the answer being read again.
+/// `pageNumber` is the page the retrieved passage begins on, kept exactly as it came back - see
+/// the reading of the grounding metadata for why adjusting it breaks more than it fixes.
+model Citation {
+  id         String  @id @default(cuid(2))
+  messageId  String
+  sourceId   String?
+  pageNumber Int?
+  citedText  String
+  startIndex Int
+  endIndex   Int
+  message    Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  source     Source? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  /// The citations on one turn, in the order a reader meets their markers.
+  @@index([messageId, endIndex, startIndex])
+
+  /// Deleting a source lets go of every citation resting on it, which means finding them.
+  @@index([sourceId])
 }
 
 enum MessageAuthor {

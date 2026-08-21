@@ -5,6 +5,7 @@
  * and is tested there; what is here is the shape the SDK wants it in.
  */
 import type { MessageAuthor } from '@/lib/notebooks/notebookStore'
+import { readAnswerGroundings, type AnswerGrounding } from './answerGroundings'
 import { geminiClient } from './geminiClient'
 
 /**
@@ -37,12 +38,23 @@ export interface GroundedQuestion {
 }
 
 /**
- * Puts a question to the model and answers with the text it wrote.
+ * What the model wrote, and what it says each stretch of it was grounded in.
+ *
+ * The two belong together and are never apart: a grounding locates itself by counting bytes into
+ * this exact text, so a grounding beside any other answer points at nothing in particular.
+ */
+export interface GroundedAnswer {
+  text: string
+  groundings: AnswerGrounding[]
+}
+
+/**
+ * Puts a question to the model and answers with what it wrote and what it grounded that in.
  *
  * One complete response rather than a stream: the whole answer is in hand before anything is
  * written down, so there is no half-written turn to reconcile if the call fails.
  */
-export async function generateGroundedAnswer(question: GroundedQuestion): Promise<string> {
+export async function generateGroundedAnswer(question: GroundedQuestion): Promise<GroundedAnswer> {
   const model = process.env.GEMINI_CHAT_MODEL
 
   // Read here rather than compiled in: a model id goes stale - one that answered yesterday
@@ -67,11 +79,17 @@ export async function generateGroundedAnswer(question: GroundedQuestion): Promis
   // The accessor concatenates every part that carries text and leaves out the model's own
   // thinking, which is the assembly this needs: a part may carry a thought signature and no text
   // at all. Nothing came back with text in it is a failure rather than an empty turn.
-  const text = answer.text?.trim()
+  const text = answer.text ?? ''
 
-  if (!text) {
+  if (!text.trim()) {
     throw new Error('Gemini answered with no text in it')
   }
 
-  return text
+  return {
+    // Tidied at the end only, and never at the front. The groundings locate themselves by
+    // counting bytes from the start of this text, so a space taken off the front would move
+    // every one of them along with it, while a newline taken off the end moves nothing.
+    text: text.trimEnd(),
+    groundings: readAnswerGroundings(answer.candidates?.[0]?.groundingMetadata),
+  }
 }

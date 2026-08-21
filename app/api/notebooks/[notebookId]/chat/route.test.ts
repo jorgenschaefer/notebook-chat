@@ -18,8 +18,8 @@ const answerQuestionAboutNotebookStub = vi.mocked(answerQuestionAboutNotebook)
 const notebookId = 'the-notebook'
 
 const turns = [
-  { id: 'asked', author: 'USER' as const, body: 'Who built them?' },
-  { id: 'answered', author: 'ASSISTANT' as const, body: 'Roman engineers.' },
+  { id: 'asked', author: 'USER' as const, body: 'Who built them?', citations: [] },
+  { id: 'answered', author: 'ASSISTANT' as const, body: 'Roman engineers.', citations: [] },
 ]
 
 function askRequest(body: unknown): [NextRequest, { params: Promise<{ notebookId: string }> }] {

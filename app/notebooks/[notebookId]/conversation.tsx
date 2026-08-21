@@ -1,9 +1,11 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { A_SOURCE_IS_NEEDED_FIRST, readAskedQuestion } from '@/lib/chat/askedQuestion'
+import { placeCitationMarkersInAnswer, type NumberedCitation } from '@/lib/chat/citationMarkers'
 import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
 import { askQuestionFromBrowser } from './askQuestionFromBrowser'
+import { CitationPanel } from './citationPanel'
 
 /**
  * A notebook's conversation and the composer beneath it.
@@ -32,6 +34,7 @@ export function Conversation({
   const [question, setQuestion] = useState('')
   const [waitingOn, setWaitingOn] = useState<string | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [openedCitation, setOpenedCitation] = useState<NumberedCitation | null>(null)
 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -82,13 +85,16 @@ export function Conversation({
             Ask a question and this notebook will answer it from its sources.
           </p>
         ) : (
-          <ul className="flex flex-col gap-3">
+          <ul aria-label="Conversation" className="flex flex-col gap-3">
             {turns.map((turn) => (
-              <SaidTurn key={turn.id} turn={turn} />
+              <TurnOnScreen key={turn.id} turn={turn} onOpenCitation={setOpenedCitation} />
             ))}
             {waitingOn && (
               <>
-                <SaidTurn turn={{ id: 'waiting', author: 'USER', body: waitingOn }} />
+                <TurnOnScreen
+                  turn={{ id: 'waiting', author: 'USER', body: waitingOn, citations: [] }}
+                  onOpenCitation={setOpenedCitation}
+                />
                 <li className="text-muted-foreground self-start text-sm">
                   Waiting for an answer…
                 </li>
@@ -123,21 +129,79 @@ export function Conversation({
           Ask
         </button>
       </form>
+      <CitationPanel opened={openedCitation} onClose={() => setOpenedCitation(null)} />
     </div>
   )
 }
 
-/** The reader's own turns pushed to the end of the column, and the answers to the start. */
-function SaidTurn({ turn }: { turn: ConversationTurn }) {
+/**
+ * The reader's own turns pushed to the end of the column, and the answers to the start.
+ *
+ * An answer carries its markers where the stretches they ground end, and the citations behind
+ * them underneath it. Nothing about either is read out of what the model wrote: the places come
+ * from the offsets stored with the citations, so a bracketed number in the prose is prose, and a
+ * marker stands where it stood when the answer was written however often the page is reloaded.
+ */
+function TurnOnScreen({
+  turn,
+  onOpenCitation,
+}: {
+  turn: ConversationTurn
+  onOpenCitation: (citation: NumberedCitation) => void
+}) {
+  const marked = placeCitationMarkersInAnswer(turn.body, turn.citations)
+  const cited = marked.flatMap(({ markers }) => markers)
+
   return (
     <li
       className={
         turn.author === 'USER'
           ? 'bg-muted max-w-[80%] self-end rounded-lg px-3 py-2 text-sm whitespace-pre-wrap'
-          : 'max-w-[80%] self-start rounded-lg border px-3 py-2 text-sm whitespace-pre-wrap'
+          : 'flex max-w-[80%] flex-col gap-2 self-start rounded-lg border px-3 py-2 text-sm'
       }
     >
-      {turn.body}
+      <span className="whitespace-pre-wrap">
+        {marked.map(({ text, markers }, stretch) => (
+          <Fragment key={stretch}>
+            {text}
+            {markers.map((marker) => (
+              <button
+                key={marker.citation.id}
+                type="button"
+                aria-label={`Citation ${marker.number}`}
+                onClick={() => onOpenCitation(marker)}
+                className="text-primary align-super text-[0.65rem] font-semibold"
+              >
+                {marker.number}
+              </button>
+            ))}
+          </Fragment>
+        ))}
+      </span>
+      {cited.length > 0 && (
+        <ul aria-label="Citations" className="flex flex-col items-start gap-1 border-t pt-2">
+          {cited.map((marker) => (
+            <li key={marker.citation.id}>
+              <button
+                type="button"
+                onClick={() => onOpenCitation(marker)}
+                className="text-muted-foreground text-left text-xs underline-offset-2 hover:underline"
+              >
+                {`Citation ${marker.number}: ${whatItRestsOn(marker)}`}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   )
+}
+
+/** The source a citation names, with the page for one that has pages - or that it is gone. */
+function whatItRestsOn({ citation: { source, pageNumber } }: NumberedCitation): string {
+  if (!source) {
+    return 'source removed'
+  }
+
+  return pageNumber === null ? source.title : `${source.title}, page ${pageNumber}`
 }

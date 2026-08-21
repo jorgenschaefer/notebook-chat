@@ -340,11 +340,78 @@ export async function getSourceAwaitingItsUploadOwnedBy(
   return source?.blobPathname ? { id: source.id, blobPathname: source.blobPathname } : null
 }
 
+/** A source's own stored text, which is the only readable copy of what was indexed from it. */
+export interface StoredSourceText {
+  id: string
+  textBody: string
+}
+
+/**
+ * The stored text of one source, or nothing when the id names none of this reader's - and
+ * nothing, too, for a source that has no stored text of its own, as an uploaded PDF has not.
+ *
+ * Read one source at a time rather than sent along with the notebook, because a notebook may
+ * hold twenty sources of two hundred thousand characters each and a reader opening one citation
+ * wants one of them.
+ */
+export async function getSourceTextOwnedBy(
+  ownerId: string,
+  sourceId: string,
+): Promise<StoredSourceText | null> {
+  const source = await prisma.source.findFirst({
+    where: { id: sourceId, notebook: { ownerId } },
+    select: { id: true, textBody: true },
+  })
+
+  return source?.textBody ? { id: source.id, textBody: source.textBody } : null
+}
+
 /** Who a turn in a conversation was written by. */
 export type MessageAuthor = 'USER' | 'ASSISTANT'
 
+/** The source a citation points at, or nothing at all once that source has been deleted. */
+export interface CitedSource {
+  id: string
+  title: string
+  kind: SourceKind
+}
+
 /**
- * One turn of a notebook's conversation as a reader sees it.
+ * What one stretch of an assistant's turn was grounded in: a passage of one source, the page
+ * that passage begins on when the source is a PDF, and where in the answer the stretch runs.
+ *
+ * The passage is the copy taken when the turn was written down, so it reads the same after its
+ * source is gone. The offsets count bytes into the UTF-8 encoding of the turn's body, which is
+ * how the model reported them and how a marker finds its place again.
+ */
+export interface Citation {
+  id: string
+  source: CitedSource | null
+  pageNumber: number | null
+  citedText: string
+  startIndex: number
+  endIndex: number
+}
+
+const citationColumns = {
+  id: true,
+  pageNumber: true,
+  citedText: true,
+  startIndex: true,
+  endIndex: true,
+  source: { select: { id: true, title: true, kind: true } },
+} as const
+
+/** The order the markers are read in: where each stretch ends, then the longer stretch first. */
+const citationOrder = [
+  { endIndex: 'asc' as const },
+  { startIndex: 'asc' as const },
+  { id: 'asc' as const },
+]
+
+/**
+ * One turn of a notebook's conversation as a reader sees it, with whatever an answer was
+ * grounded in hanging off it.
  *
  * This is what leaves the server when a browser asks or is answered, so its fields are named one
  * by one rather than taken from the row wholesale - and nothing a column added later brings with
@@ -354,9 +421,22 @@ export interface ConversationTurn {
   id: string
   author: MessageAuthor
   body: string
+  citations: Citation[]
 }
 
-const conversationTurnColumns = { id: true, author: true, body: true } as const
+/**
+ * A turn stripped to what was said by whom, which is the whole of what goes back to the model
+ * with the next question. What a reader is shown of it is no business of the model's.
+ */
+export type SaidTurn = Pick<ConversationTurn, 'author' | 'body'>
+
+const saidTurnColumns = { author: true, body: true } as const
+
+const conversationTurnColumns = {
+  id: true,
+  ...saidTurnColumns,
+  citations: { orderBy: citationOrder, select: citationColumns },
+} as const
 
 /**
  * By the moment the exchange was written and then by who spoke, because both turns of one
@@ -399,7 +479,7 @@ export async function getConversationInNotebookOwnedBy(
 export interface NotebookToQuestion {
   fileSearchStoreName: string | null
   readySources: number
-  conversation: ConversationTurn[]
+  conversation: SaidTurn[]
 }
 
 /** Nothing at all when the notebook is not this asker's, exactly as a made-up id would be. */
@@ -414,7 +494,9 @@ export async function getNotebookToQuestionOwnedBy(
       // Counted by the database rather than by loading the sources: what is being asked is
       // whether there is anything to answer from, not what any of it says.
       _count: { select: { sources: { where: { status: 'READY' } } } },
-      messages: { orderBy: conversationOrder, select: conversationTurnColumns },
+      // Without their citations: what goes back to the model is what was said, and a citation is
+      // something a reader checks rather than something the next question is answered from.
+      messages: { orderBy: conversationOrder, select: saidTurnColumns },
     },
   })
 
@@ -429,10 +511,23 @@ export async function getNotebookToQuestionOwnedBy(
   }
 }
 
-/** An exchange as it is written down: what was asked, and what came back. */
+/**
+ * One citation as it is written down: the source it resolves to, the passage of that source the
+ * model was shown, and the stretch of the answer that passage grounds.
+ */
+export interface CitationToRecord {
+  sourceId: string
+  pageNumber: number | null
+  citedText: string
+  startIndex: number
+  endIndex: number
+}
+
+/** An exchange as it is written down: what was asked, what came back, and what grounded it. */
 export interface AnsweredQuestionToRecord {
   question: string
   answer: string
+  citations: CitationToRecord[]
 }
 
 /**
@@ -475,8 +570,27 @@ export async function recordAnsweredQuestionInNotebookOwnedBy(
       select: conversationTurnColumns,
     })
 
+    // Only citations resolving to a source of this very notebook are written. A grounding names
+    // its document by a display name the model handed back, so what it resolves to is checked
+    // against the notebook the answer came from rather than trusted - and a source deleted while
+    // the answer was being written leaves its citation with nothing to point at, which is a
+    // citation to drop rather than one to store pointing nowhere.
+    const ownSources = await transaction.source.findMany({
+      where: { notebookId, id: { in: answered.citations.map(({ sourceId }) => sourceId) } },
+      select: { id: true },
+    })
+    const ownSourceIds = new Set(ownSources.map(({ id }) => id))
+
     const answer = await transaction.message.create({
-      data: { notebookId, author: 'ASSISTANT', body: answered.answer, createdAt: writtenAt },
+      data: {
+        notebookId,
+        author: 'ASSISTANT',
+        body: answered.answer,
+        createdAt: writtenAt,
+        citations: {
+          create: answered.citations.filter(({ sourceId }) => ownSourceIds.has(sourceId)),
+        },
+      },
       select: conversationTurnColumns,
     })
 

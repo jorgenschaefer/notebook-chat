@@ -1,8 +1,11 @@
-import { generateGroundedAnswer } from '@/lib/gemini/groundedAnswer'
+import type { AnswerGrounding } from '@/lib/gemini/answerGroundings'
+import { generateGroundedAnswer, type GroundedAnswer } from '@/lib/gemini/groundedAnswer'
 import {
   getNotebookToQuestionOwnedBy,
   recordAnsweredQuestionInNotebookOwnedBy,
+  type CitationToRecord,
   type ConversationTurn,
+  type SaidTurn,
 } from '@/lib/notebooks/notebookStore'
 import {
   countAttemptAgainstRateLimit,
@@ -83,7 +86,8 @@ export async function answerQuestionAboutNotebook(
 
   const turns = await recordAnsweredQuestionInNotebookOwnedBy(ownerId, notebookId, {
     question,
-    answer,
+    answer: answer.text,
+    citations: answer.groundings.map(citationResolvedFrom),
   })
 
   // The notebook went while the answer was being written. There is nothing left to write the
@@ -96,6 +100,26 @@ export async function answerQuestionAboutNotebook(
 }
 
 /**
+ * The citation one grounding makes: the source it points at, the passage of it the model was
+ * shown, and where in the answer that passage is being relied on.
+ *
+ * The source is the document's display name and nothing else. A grounding carries no resource
+ * name and no id, only the display name the document was uploaded under - which is the id of the
+ * source it was made from, chosen for exactly this because a filename is not unique within a
+ * notebook and would resolve two sources to one. Whether that id is a source of the notebook
+ * being answered is settled where the citation is written down, against the notebook itself.
+ */
+function citationResolvedFrom(grounding: AnswerGrounding): CitationToRecord {
+  return {
+    sourceId: grounding.documentDisplayName,
+    pageNumber: grounding.pageNumber,
+    citedText: grounding.citedText,
+    startIndex: grounding.startIndex,
+    endIndex: grounding.endIndex,
+  }
+}
+
+/**
  * The answer, or nothing at all when the model did not produce one - a call that failed, a
  * connection that went, an answer that came back empty.
  *
@@ -105,9 +129,9 @@ export async function answerQuestionAboutNotebook(
  */
 async function answerFrom(
   fileSearchStoreName: string,
-  conversation: ConversationTurn[],
+  conversation: SaidTurn[],
   question: string,
-): Promise<string | null> {
+): Promise<GroundedAnswer | null> {
   try {
     return await generateGroundedAnswer(
       composeGroundedQuestion(fileSearchStoreName, conversation, question),

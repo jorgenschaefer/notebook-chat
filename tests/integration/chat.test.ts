@@ -11,6 +11,7 @@ import {
   recordSourceIndexed,
   recordSourceIngestionFailed,
 } from '@/lib/notebooks/notebookStore'
+import type { AnswerGrounding } from '@/lib/gemini/answerGroundings'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 // The model is the one thing here with no local half: what is asserted is what it was asked,
@@ -26,6 +27,22 @@ const THE_PASTED_BODY = 'The arches of the Aqua Claudia were laid in courses of 
 
 let owner = ''
 let notebookId = ''
+
+/** An answer as the model returns one: what it wrote, and what it says grounded that. */
+const anAnswer = (text: string, groundings: AnswerGrounding[] = []) => ({ text, groundings })
+
+/** One passage of one document, as the model reports having been shown it. */
+const aGroundingIn = (
+  documentDisplayName: string,
+  overrides: Partial<AnswerGrounding> = {},
+): AnswerGrounding => ({
+  documentDisplayName,
+  citedText: 'Laid in courses of tufa.',
+  pageNumber: null,
+  startIndex: 0,
+  endIndex: 26,
+  ...overrides,
+})
 
 /** What the model was asked, which is the whole of what left this application. */
 const asAsked = () => generateGroundedAnswerStub.mock.calls[0][0]
@@ -63,7 +80,7 @@ async function forgetEveryCountedQuestion(): Promise<void> {
 
 beforeEach(async () => {
   generateGroundedAnswerStub.mockReset()
-  generateGroundedAnswerStub.mockResolvedValue('Roman engineers built them.')
+  generateGroundedAnswerStub.mockResolvedValue(anAnswer('Roman engineers built them.'))
   await removeTestAccounts(testDomain)
   await forgetEveryCountedQuestion()
   owner = await createTestAccount('owner', testDomain)
@@ -105,7 +122,7 @@ describe('a question asked of a notebook with something to answer from', () => {
 
   it('is put to the model with every earlier turn of that same conversation', async () => {
     await ask('Who built them?')
-    generateGroundedAnswerStub.mockResolvedValue('A little over a decade.')
+    generateGroundedAnswerStub.mockResolvedValue(anAnswer('A little over a decade.'))
 
     await ask('How long did it take?')
 
@@ -168,9 +185,9 @@ describe('a question asked of a notebook with something to answer from', () => {
   })
 
   it('carries an earlier answer back as the model’s own words, the one way retrieved text returns', async () => {
-    generateGroundedAnswerStub.mockResolvedValue(`The sources say: ${THE_PASTED_BODY}`)
+    generateGroundedAnswerStub.mockResolvedValue(anAnswer(`The sources say: ${THE_PASTED_BODY}`))
     await ask('Who built them?')
-    generateGroundedAnswerStub.mockResolvedValue('A little over a decade.')
+    generateGroundedAnswerStub.mockResolvedValue(anAnswer('A little over a decade.'))
 
     await ask('How long did it take?')
 
@@ -214,7 +231,7 @@ describe('a question the model never answered', () => {
   })
 
   it('leaves an earlier exchange exactly as it was', async () => {
-    generateGroundedAnswerStub.mockResolvedValueOnce('Roman engineers built them.')
+    generateGroundedAnswerStub.mockResolvedValueOnce(anAnswer('Roman engineers built them.'))
     await ask('Who built them?')
 
     await ask('How long did it take?')
@@ -233,11 +250,11 @@ describe('a question answered about a notebook that went while it was being answ
     generateGroundedAnswerStub.mockImplementation(async () => {
       await prisma.notebook.delete({ where: { id: notebookId } })
 
-      return 'Roman engineers built them.'
+      return anAnswer('Roman engineers built them.')
     })
 
     expect(await ask('Who built them?')).toEqual({ outcome: 'noSuchNotebook' })
-    expect(await prisma.message.count()).toBe(0)
+    expect(await prisma.message.count({ where: { notebook: { ownerId: owner } } })).toBe(0)
   })
 })
 
@@ -399,3 +416,101 @@ async function countQuestionsAgainst(subject: string, attempts: number): Promise
     },
   })
 }
+
+describe('what the model says its answer was grounded in', () => {
+  /** The citations on the answer, as the asker is handed them and as they were written down. */
+  async function citationsOnTheAnswer(inNotebook = notebookId) {
+    const conversation = await getConversationInNotebookOwnedBy(owner, inNotebook)
+
+    return conversation?.find(({ author }) => author === 'ASSISTANT')?.citations ?? []
+  }
+
+  async function indexedSourceIn(inNotebook: string, title: string): Promise<string> {
+    const added = await createSourceInNotebookOwnedBy(owner, inNotebook, {
+      title,
+      kind: 'PDF',
+    })
+
+    if (!added.created) throw new Error('the notebook would not take another source')
+
+    await recordSourceIndexed(owner, added.source.id, `documents/${added.source.id}`)
+
+    return added.source.id
+  }
+
+  it('is written down with the answer, as a citation on the turn that carries it', async () => {
+    const sourceId = await indexedSourceIn(notebookId, 'Frontinus.pdf')
+    generateGroundedAnswerStub.mockResolvedValue(
+      anAnswer('Of tufa.', [
+        aGroundingIn(sourceId, {
+          citedText: 'courses of tufa',
+          pageNumber: 16,
+          startIndex: 3,
+          endIndex: 8,
+        }),
+      ]),
+    )
+
+    await ask('What were they built of?')
+
+    expect(await citationsOnTheAnswer()).toEqual([
+      {
+        id: expect.any(String),
+        source: { id: sourceId, title: 'Frontinus.pdf', kind: 'PDF' },
+        pageNumber: 16,
+        citedText: 'courses of tufa',
+        startIndex: 3,
+        endIndex: 8,
+      },
+    ])
+  })
+
+  it('resolves to a source by the display name its document carries and by nothing else', async () => {
+    // Two sources of one notebook under one filename, which is the case a title cannot tell
+    // apart: the display name a document was uploaded under is the source's own id, and it is
+    // the only thing a grounding carries that names anything on this side at all.
+    const [first, second] = [
+      await indexedSourceIn(notebookId, 'Aqueducts.pdf'),
+      await indexedSourceIn(notebookId, 'Aqueducts.pdf'),
+    ]
+    generateGroundedAnswerStub.mockResolvedValue(
+      anAnswer('Of tufa, and of brick.', [
+        aGroundingIn(second, { citedText: 'of brick', endIndex: 22 }),
+        aGroundingIn(first, { citedText: 'of tufa', endIndex: 8 }),
+      ]),
+    )
+
+    await ask('What were they built of?')
+
+    const resolved = (await citationsOnTheAnswer()).map(({ source, citedText }) => [
+      source?.id,
+      citedText,
+    ])
+
+    expect(resolved).toEqual([
+      [first, 'of tufa'],
+      [second, 'of brick'],
+    ])
+  })
+
+  it('grounds nothing when the display name it names is no source of this notebook', async () => {
+    const theirNotebook = await notebookReadyToAnswer(owner, 'Their other notebook')
+    const theirSource = await indexedSourceIn(theirNotebook, 'Somewhere else.pdf')
+    generateGroundedAnswerStub.mockResolvedValue(
+      anAnswer('Of tufa.', [
+        aGroundingIn(theirSource),
+        aGroundingIn('nothing this notebook holds'),
+      ]),
+    )
+
+    await ask('What were they built of?')
+
+    expect(await citationsOnTheAnswer()).toEqual([])
+  })
+
+  it('is nothing at all when the model grounded its answer in nothing', async () => {
+    await ask('Who built them?')
+
+    expect(await citationsOnTheAnswer()).toEqual([])
+  })
+})

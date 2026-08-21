@@ -21,13 +21,18 @@ import {
 import { createTestAccount, removeTestAccounts } from './testAccounts'
 
 /**
- * The records one user owns, which another user is driven at every route against. Later work
- * adds a citation id beside these two. A message needs none: a conversation is reached through
- * the notebook that holds it, so a notebook id is the whole of what addresses one.
+ * The records one user owns, which another user is driven at every route against. A message
+ * needs none, and neither does a citation: both are reached through the notebook that holds
+ * them, so a notebook id is the whole of what addresses one.
+ *
+ * There are two sources because the routes divide on what a source is made of - one is a PDF
+ * waiting for its file, the other a pasted body - and a route driven against the wrong kind
+ * would answer `404` for the kind rather than for the owner, proving nothing about either.
  */
 interface RecordsOfAnotherUser {
   notebookId: string
   sourceId: string
+  textSourceId: string
 }
 
 /**
@@ -104,6 +109,13 @@ const OWNED_ROUTES: OwnedRoute[] = [
           },
         }),
       }),
+  },
+  {
+    path: 'app/api/sources/[sourceId]/text/route.ts',
+    method: 'GET',
+    requestAgainst: ({ textSourceId }, session) =>
+      requestCarrying(session, `https://notebooklm.example/api/sources/${textSourceId}/text`),
+    routeParametersFrom: ({ textSourceId }) => ({ sourceId: textSourceId }),
   },
   {
     path: 'app/api/sources/[sourceId]/uploaded/route.ts',
@@ -218,7 +230,7 @@ async function complaintsAboutReachingAnotherUsersRecord(
 
 let signedIn = { id: '', session: '' }
 let anotherUser = { id: '', notebook: {} as Notebook }
-let anotherUsersRecords: RecordsOfAnotherUser = { notebookId: '', sourceId: '' }
+let anotherUsersRecords: RecordsOfAnotherUser = { notebookId: '', sourceId: '', textSourceId: '' }
 
 const accountFor = (name: string) => createTestAccount(name, testDomain)
 const removeTestData = () => removeTestAccounts(testDomain)
@@ -242,7 +254,21 @@ beforeEach(async () => {
 
   if (!theirSource.created) throw new Error('the other user could not be given a source')
 
-  anotherUsersRecords = { notebookId: theirNotebook.id, sourceId: theirSource.source.id }
+  // And a pasted source of theirs, which is the only kind that has any text to be asked for:
+  // driving that route against their PDF would be refused for having no text either way.
+  const theirPastedSource = await createSourceInNotebookOwnedBy(anotherUserId, theirNotebook.id, {
+    title: "another user's notes",
+    kind: 'TEXT',
+    textBody: 'Nothing of this may be read from over here.',
+  })
+
+  if (!theirPastedSource.created) throw new Error('the other user could not be given a source')
+
+  anotherUsersRecords = {
+    notebookId: theirNotebook.id,
+    sourceId: theirSource.source.id,
+    textSourceId: theirPastedSource.source.id,
+  }
 })
 
 afterEach(async () => {
@@ -369,8 +395,8 @@ describe('a route that addresses no record at all', () => {
       expect(body, where).not.toContain("another user's notebook")
       // And it left the other user where it found them, which a body scan cannot see.
       expect(await getNotebooksOwnedBy(anotherUser.id), where).toEqual([
-        // The one source the setup gave them, and nothing this user's calls left behind.
-        { id: anotherUser.notebook.id, title: anotherUser.notebook.title, sourceCount: 1 },
+        // The two sources the setup gave them, and nothing this user's calls left behind.
+        { id: anotherUser.notebook.id, title: anotherUser.notebook.title, sourceCount: 2 },
       ])
     }
   })

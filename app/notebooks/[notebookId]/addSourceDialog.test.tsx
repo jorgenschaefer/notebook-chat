@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
 import { addPastedTextSourceFromBrowser } from './addPastedTextSourceFromBrowser'
 import { AddSourceDialog } from './addSourceDialog'
 
@@ -11,33 +12,19 @@ vi.mock('./addPastedTextSourceFromBrowser', () => ({
 
 const addPastedTextSourceFromBrowserStub = vi.mocked(addPastedTextSourceFromBrowser)
 
-const showModal = vi.fn()
-
 beforeEach(() => {
-  // jsdom carries the element and none of its modal behaviour, which is the browser's. Standing
-  // in for it takes more than an empty function: it is the `open` attribute that decides whether
-  // anything inside the dialog counts as on the page at all, so a stub that never sets one hides
-  // the whole dialog from every query below.
-  showModal.mockReset()
-  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
-    showModal()
-    this.setAttribute('open', '')
-  }
-  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
-    if (!this.open) return
-
-    this.removeAttribute('open')
-    this.dispatchEvent(new Event('close'))
-  }
+  standInForTheBrowsersModalDialogs()
+  // Watched on top of the stand-in, because that it opens *modally* is the property below - and
+  // a dialog merely shown would leave what is behind it reachable while looking the same here.
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal')
   addPastedTextSourceFromBrowserStub.mockReset()
   addPastedTextSourceFromBrowserStub.mockResolvedValue({ added: true, sourceId: 'the-new-source' })
 })
 
 afterEach(() => {
   cleanup()
-  // Put back the way jsdom had it, which is without either of them at all.
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+  vi.restoreAllMocks()
+  stopStandingInForThem()
 })
 
 const openTheDialog = () => fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
@@ -69,7 +56,7 @@ describe('adding a source to a notebook', () => {
 
     openTheDialog()
 
-    expect(showModal).toHaveBeenCalled()
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled()
   })
 
   it('opens onto the paste-text form, for the notebook it was opened on', () => {

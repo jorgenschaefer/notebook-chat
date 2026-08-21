@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
+import type { SaidTurn } from '@/lib/notebooks/notebookStore'
 import { composeGroundedQuestion, SYSTEM_INSTRUCTION } from './groundedQuestion'
 
-const turn = (author: 'USER' | 'ASSISTANT', body: string): ConversationTurn => ({
-  id: `${author}-${body}`,
-  author,
-  body,
-})
+const turn = (author: 'USER' | 'ASSISTANT', body: string): SaidTurn => ({ author, body })
 
-const composed = (conversation: ConversationTurn[] = [], question = 'Who built them?') =>
+const composed = (conversation: SaidTurn[] = [], question = 'Who built them?') =>
   composeGroundedQuestion('fileSearchStores/aqueducts-123', conversation, question)
 
 describe('what the model is told before it answers', () => {
@@ -66,7 +62,7 @@ describe('a question composed for the model', () => {
     const carryingMore = {
       ...turn('USER', 'Who built them?'),
       citations: [{ citedText: 'The arches were laid in courses.' }],
-    } as ConversationTurn
+    } as SaidTurn
 
     const [first] = composed([carryingMore]).turns
 

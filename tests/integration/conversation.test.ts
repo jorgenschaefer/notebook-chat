@@ -19,7 +19,7 @@ let anotherUser = ''
 let notebookId = ''
 
 const askAndAnswer = (ownerId: string, inNotebook: string, question: string, answer: string) =>
-  recordAnsweredQuestionInNotebookOwnedBy(ownerId, inNotebook, { question, answer })
+  recordAnsweredQuestionInNotebookOwnedBy(ownerId, inNotebook, { question, answer, citations: [] })
 
 const saidBy = (turns: ConversationTurn[] | null) =>
   turns?.map(({ author, body }) => [author, body])
@@ -60,7 +60,12 @@ describe('a question that was answered', () => {
 
     // The conversation is what leaves the server for a browser, so its fields are named one by
     // one rather than taken from the row wholesale - and nothing a column added later brings.
-    expect(Object.keys(conversation?.[0] ?? {}).sort()).toEqual(['author', 'body', 'id'])
+    expect(Object.keys(conversation?.[0] ?? {}).sort()).toEqual([
+      'author',
+      'body',
+      'citations',
+      'id',
+    ])
   })
 })
 
@@ -135,9 +140,10 @@ describe('a notebook a question is about to be put to', () => {
     expect(await getNotebookToQuestionOwnedBy(owner, notebookId)).toEqual({
       fileSearchStoreName: null,
       readySources: 1,
+      // Without the citations a reader is shown: what goes back to the model is what was said.
       conversation: [
-        { id: expect.any(String), author: 'USER', body: 'Who built them?' },
-        { id: expect.any(String), author: 'ASSISTANT', body: 'Roman engineers.' },
+        { author: 'USER', body: 'Who built them?' },
+        { author: 'ASSISTANT', body: 'Roman engineers.' },
       ],
     })
   })

@@ -192,7 +192,12 @@ describe('the sources a notebook holds', () => {
 })
 
 describe('the conversation a notebook holds', () => {
-  const said = (body: string): ConversationTurn => ({ id: body, author: 'USER', body })
+  const said = (body: string): ConversationTurn => ({
+    id: body,
+    author: 'USER',
+    body,
+    citations: [],
+  })
 
   it('is read for the reader who opened it, and for the notebook they opened', async () => {
     await openNotebook('aqueducts')

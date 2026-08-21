@@ -1,5 +1,5 @@
 import type { GroundedQuestion } from '@/lib/gemini/groundedAnswer'
-import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
+import type { SaidTurn } from '@/lib/notebooks/notebookStore'
 
 /**
  * What the model is told before it answers anything, which carries two rules that answer to
@@ -34,7 +34,7 @@ export const SYSTEM_INSTRUCTION = [
  */
 export function composeGroundedQuestion(
   fileSearchStoreName: string,
-  conversation: ConversationTurn[],
+  conversation: SaidTurn[],
   question: string,
 ): GroundedQuestion {
   return {

@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAXIMUM_QUESTION_LENGTH } from '@/lib/chat/askedQuestion'
-import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
+import type { Citation, ConversationTurn } from '@/lib/notebooks/notebookStore'
+import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
 import { askQuestionFromBrowser } from './askQuestionFromBrowser'
 import { Conversation } from './conversation'
 
@@ -10,10 +11,27 @@ vi.mock('./askQuestionFromBrowser', () => ({ askQuestionFromBrowser: vi.fn() }))
 
 const askQuestionFromBrowserStub = vi.mocked(askQuestionFromBrowser)
 
-const turn = (author: 'USER' | 'ASSISTANT', body: string): ConversationTurn => ({
+const turn = (
+  author: 'USER' | 'ASSISTANT',
+  body: string,
+  citations: Citation[] = [],
+): ConversationTurn => ({
   id: `${author}-${body}`,
   author,
   body,
+  citations,
+})
+
+let written = 0
+
+const aCitation = (overrides: Partial<Citation> = {}): Citation => ({
+  id: `citation-${(written += 1)}`,
+  source: { id: 'src-notes', title: 'Aqueduct maintenance', kind: 'TEXT' },
+  pageNumber: null,
+  citedText: 'were laid in courses of tufa',
+  startIndex: 0,
+  endIndex: 16,
+  ...overrides,
 })
 
 const answered = [turn('USER', 'Who built them?'), turn('ASSISTANT', 'Roman engineers.')]
@@ -33,7 +51,7 @@ const composer = () => screen.getByLabelText('Question')
  * The conversation itself, which is what the assertions below are about. Scoped, because a
  * question left in the composer is text on the screen too and would answer for one on the list.
  */
-const said = () => within(screen.getByRole('list'))
+const said = () => within(screen.getByRole('list', { name: 'Conversation' }))
 
 function askAbout(question: string): void {
   fireEvent.change(composer(), { target: { value: question } })
@@ -41,11 +59,15 @@ function askAbout(question: string): void {
 }
 
 beforeEach(() => {
+  standInForTheBrowsersModalDialogs()
   askQuestionFromBrowserStub.mockReset()
   askQuestionFromBrowserStub.mockResolvedValue({ answered: true, turns: answered })
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  stopStandingInForThem()
+})
 
 describe('the conversation a notebook holds', () => {
   it('shows every turn of it, in the order they were said', () => {
@@ -245,5 +267,88 @@ describe('a question that was not answered', () => {
     askAbout('Who built them?')
 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})
+
+describe('the citations on an answer', () => {
+  const cited = [
+    turn('USER', 'What were they built of?'),
+    turn('ASSISTANT', 'Roman engineers built them. They used tufa.', [
+      aCitation({ endIndex: 27 }),
+      aCitation({
+        source: { id: 'src-book', title: 'Frontinus.pdf', kind: 'PDF' },
+        pageNumber: 16,
+        endIndex: 43,
+      }),
+    ]),
+  ]
+
+  it('mark the answer where each stretch they ground ends, numbered as they are met', () => {
+    renderConversation({ conversation: cited })
+
+    const [, answer] = said().getAllByRole('listitem')
+
+    expect(answer.textContent).toContain('Roman engineers built them.1')
+    expect(answer.textContent).toContain('They used tufa.2')
+  })
+
+  it('are listed under the answer they belong to, each naming the source it points at', () => {
+    renderConversation({ conversation: cited })
+
+    const listed = within(screen.getByRole('list', { name: 'Citations' }))
+
+    expect(listed.getByRole('button', { name: /Citation 1.*Aqueduct maintenance/ })).toBeDefined()
+    expect(listed.getByRole('button', { name: /Citation 2.*Frontinus\.pdf/ })).toBeDefined()
+  })
+
+  it('name the page for a PDF exactly as it came back, and none at all for pasted text', () => {
+    renderConversation({ conversation: cited })
+
+    expect(screen.getByRole('button', { name: /Citation 2.*page 16/i })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /Citation 1.*page/i })).toBeNull()
+  })
+
+  it('open a panel on what they rest on when the marker is pressed', () => {
+    renderConversation({ conversation: cited })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Citation 1' }))
+
+    expect(screen.getByRole('dialog', { name: /citation 1/i })).toBeDefined()
+  })
+
+  it('open that same panel from the list beneath the answer', () => {
+    renderConversation({ conversation: cited })
+
+    fireEvent.click(screen.getByRole('button', { name: /Citation 2.*Frontinus\.pdf/ }))
+
+    expect(screen.getByRole('dialog', { name: /citation 2/i })).toBeDefined()
+  })
+
+  it('say a source that has since been deleted is gone rather than naming one', () => {
+    renderConversation({
+      conversation: [turn('ASSISTANT', 'Roman engineers built them.', [aCitation({ source: null })])],
+    })
+
+    expect(screen.getByRole('button', { name: /Citation 1.*removed/i })).toBeDefined()
+  })
+})
+
+describe('an answer nothing was grounded in', () => {
+  it('carries no list beneath it either, rather than an empty strip under every answer', () => {
+    renderConversation({ conversation: [turn('ASSISTANT', 'Roman engineers built them.')] })
+
+    expect(screen.queryByRole('list', { name: 'Citations' })).toBeNull()
+  })
+
+  it('carries no marker, whatever the model wrote into its own prose', () => {
+    // The model writes brackets and footnote numbers of its own, and they are prose: a citation
+    // comes from the grounding metadata or it does not exist, because a marker read out of an
+    // answer is a marker the model could have made up.
+    renderConversation({
+      conversation: [turn('ASSISTANT', 'Roman engineers built them [1], from tufa [2].')],
+    })
+
+    expect(screen.queryByRole('button', { name: /^Citation/ })).toBeNull()
+    expect(said().getByText('Roman engineers built them [1], from tufa [2].')).toBeDefined()
   })
 })

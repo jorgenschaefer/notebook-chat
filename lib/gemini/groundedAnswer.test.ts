@@ -1,3 +1,4 @@
+import { GenerateContentResponse } from '@google/genai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { geminiClient } from './geminiClient'
 import {
@@ -40,8 +41,35 @@ afterEach(() => {
 })
 
 describe('a question put to the model', () => {
-  it('is answered with what came back', async () => {
-    await expect(generateGroundedAnswer(question())).resolves.toBe('Roman engineers built them.')
+  it('is answered with the text that came back', async () => {
+    await expect(generateGroundedAnswer(question())).resolves.toMatchObject({
+      text: 'Roman engineers built them.',
+    })
+  })
+
+  it('is answered with every part that carries text, and with no part that carries none', async () => {
+    // The model's own thinking comes back as a part with a signature on it and no text in it.
+    // Counted into the answer it would move every byte after it, and every marker that indexes
+    // into the answer by one of those bytes with it.
+    generateContent.mockResolvedValue(
+      Object.assign(new GenerateContentResponse(), {
+        candidates: [
+          {
+            content: {
+              parts: [
+                { thoughtSignature: 'what the model thought first' },
+                { text: 'Die Bögen ' },
+                { text: 'wurden gelegt.' },
+              ],
+            },
+          },
+        ],
+      }),
+    )
+
+    await expect(generateGroundedAnswer(question())).resolves.toMatchObject({
+      text: 'Die Bögen wurden gelegt.',
+    })
   })
 
   it('is bound to the one store it named, and to no other', async () => {
@@ -111,6 +139,67 @@ describe('the turns a question carries', () => {
       { role: 'model', parts: [{ text: 'Roman engineers.' }] },
       { role: 'user', parts: [{ text: 'How long did it take?' }] },
     ])
+  })
+})
+
+describe('what an answer says it was grounded in', () => {
+  const groundedIn = (metadata: unknown) => {
+    generateContent.mockResolvedValue({
+      text: 'Roman engineers built them.',
+      candidates: [{ groundingMetadata: metadata }],
+    })
+
+    return generateGroundedAnswer(question())
+  }
+
+  it('is read out of the metadata the model returned, and out of nothing else', async () => {
+    await expect(
+      groundedIn({
+        groundingChunks: [
+          {
+            retrievedContext: {
+              title: 'src-aqueducts',
+              text: 'Laid in courses of tufa.',
+              pageNumber: 16,
+            },
+          },
+        ],
+        groundingSupports: [{ groundingChunkIndices: [0], segment: { startIndex: 4, endIndex: 27 } }],
+      }),
+    ).resolves.toMatchObject({
+      groundings: [
+        {
+          documentDisplayName: 'src-aqueducts',
+          citedText: 'Laid in courses of tufa.',
+          pageNumber: 16,
+          startIndex: 4,
+          endIndex: 27,
+        },
+      ],
+    })
+  })
+
+  it('is nothing at all when the answer came back grounded in nothing', async () => {
+    await expect(groundedIn(undefined)).resolves.toMatchObject({ groundings: [] })
+    await expect(generateGroundedAnswer(question())).resolves.toMatchObject({ groundings: [] })
+  })
+})
+
+describe('an answer that came back padded with whitespace', () => {
+  it('keeps every byte in front of it, which is what its groundings are counted from', async () => {
+    generateContent.mockResolvedValue({ text: '\n  Roman engineers built them.' })
+
+    await expect(generateGroundedAnswer(question())).resolves.toMatchObject({
+      text: '\n  Roman engineers built them.',
+    })
+  })
+
+  it('is tidied at the end, where taking a byte off moves nothing that comes before it', async () => {
+    generateContent.mockResolvedValue({ text: 'Roman engineers built them.\n\n' })
+
+    await expect(generateGroundedAnswer(question())).resolves.toMatchObject({
+      text: 'Roman engineers built them.',
+    })
   })
 })
 
