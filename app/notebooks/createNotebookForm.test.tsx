@@ -43,6 +43,9 @@ describe('creating a notebook', () => {
 
     submitTitle('Roman aqueducts')
 
+    // Written out rather than derived the way the form derives it: this and the card's link are
+    // where a notebook's page moving has to be noticed, and a test that builds its expectation
+    // the same way the code does cannot fail when the code moves.
     await waitFor(() => expect(push).toHaveBeenCalledWith('/notebooks/the-new-notebook'))
     // The notebook is rendered on the server for whoever the cookie names, so the cached render
     // of the list this navigates away from has to be dropped along with it.

@@ -5,6 +5,7 @@ import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/test
 import type { Removal } from './askTheServerToRemove'
 import { deleteNotebookFromBrowser } from './deleteNotebookFromBrowser'
 import { DeleteNotebookMenu } from './deleteNotebookMenu'
+import { theNotebooksOwnPage } from './theNotebooksOwnPage'
 
 vi.mock('./deleteNotebookFromBrowser', () => ({ deleteNotebookFromBrowser: vi.fn() }))
 
@@ -16,9 +17,6 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace, refresh }) }))
 const deleteNotebookFromBrowserStub = vi.mocked(deleteNotebookFromBrowser)
 
 const notebook = { id: 'roman-aqueducts', title: 'Roman aqueducts' }
-
-/** The one page a deleted notebook leaves nothing behind on, and so the one a reader is moved off. */
-const theNotebooksOwnPage = `/notebooks/${notebook.id}`
 
 /**
  * Puts the reader on a page. Where they are standing when the deletion lands is what decides
@@ -69,7 +67,11 @@ function aDeletionStillOut(): (removal: Removal) => void {
 
 beforeEach(() => {
   standInForTheBrowsersModalDialogs()
-  theReaderIsOn(theNotebooksOwnPage)
+  // The one page a deleted notebook leaves nothing behind on, and so the one a reader is moved
+  // off. Derived the way the menu derives it, so that the two stay in step wherever the route
+  // goes - the address itself is spelled out where the card's link and the push after creating a
+  // notebook are asserted, not here.
+  theReaderIsOn(theNotebooksOwnPage(notebook.id))
   replace.mockReset()
   refresh.mockReset()
   deleteNotebookFromBrowserStub.mockReset()
@@ -233,7 +235,7 @@ describe('a notebook that has been deleted', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     // Off the notebook they deleted and into another one while the deletion is still out: what
     // they are reading now has nothing to do with the notebook that went.
-    theReaderIsOn('/notebooks/carthaginian-harbours')
+    theReaderIsOn(theNotebooksOwnPage('carthaginian-harbours'))
 
     await act(async () => {
       itIsGone({ removed: true })

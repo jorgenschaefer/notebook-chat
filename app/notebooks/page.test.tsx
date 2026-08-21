@@ -74,6 +74,9 @@ describe('the notebook list', () => {
     const markup = await renderNotebooksPage()
 
     expect(markup).toContain('Roman aqueducts')
+    // The address is written out here rather than derived the way the card derives it: a test
+    // that builds its expectation the same way the code does cannot fail when the code moves,
+    // and a notebook's page that moves has to be noticed somewhere.
     expect(markup).toContain('href="/notebooks/aqueducts"')
     expect(markup).toContain('Roman roads')
     expect(markup).toContain('href="/notebooks/roads"')

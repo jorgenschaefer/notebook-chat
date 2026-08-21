@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { ConfirmDialog } from './confirmDialog'
 import { deleteNotebookFromBrowser } from './deleteNotebookFromBrowser'
 import { OverflowMenu } from './overflowMenu'
+import { theNotebooksOwnPage } from './theNotebooksOwnPage'
 import { useConfirmedRemoval } from './useConfirmedRemoval'
 
 /**
@@ -29,7 +30,7 @@ export function DeleteNotebookMenu({ notebook }: { notebook: { id: string; title
         //
         // Replaced rather than pushed, so that the notebook that has just gone is not somewhere
         // Back returns to.
-        if (window.location.pathname === `/notebooks/${id}`) {
+        if (window.location.pathname === theNotebooksOwnPage(id)) {
           router.replace('/notebooks')
         }
 

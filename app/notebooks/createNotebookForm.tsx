@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
 import { readTitle } from '@/lib/titles/title'
 import { createNotebookFromBrowser } from './createNotebookFromBrowser'
+import { theNotebooksOwnPage } from './theNotebooksOwnPage'
 
 export function CreateNotebookForm() {
   const router = useRouter()
@@ -29,7 +30,7 @@ export function CreateNotebookForm() {
     const outcome = await createNotebookFromBrowser(title.title)
 
     if (outcome.created) {
-      router.push(`/notebooks/${outcome.notebookId}`)
+      router.push(theNotebooksOwnPage(outcome.notebookId))
       // The notebook is rendered on the server for whoever the cookie names, so the cached render
       // of the list being navigated away from goes with it.
       router.refresh()
