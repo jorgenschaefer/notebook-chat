@@ -423,12 +423,13 @@ demonstrate or because they are properties of a live model: **C-8, C-10, C-14, U
 US-8.3**. Three of them have been run and are recorded below with their results, along with a
 partial observation towards a fourth.
 
-**Three are outstanding, including the reviewer's own walk-through of the deployed product.** They
-need a deployment carrying this code, and there is not one: the pipeline deploys from `main`, and
-everything from sign-in onwards is still on a branch. Nothing below should be read as evidence
-that the deployed application does what this document describes — only that the code in this
-repository does. They are written out with the exact procedure so that whoever merges runs them,
-rather than nobody discovering later that nobody did.
+**Three are outstanding, including the reviewer's own walk-through of the deployed product.** The
+deployed application runs whichever commit of `origin/main` was last deployed by
+`.github/workflows/deploy.yml`, which is not necessarily the code being read here; and none of the
+three has been run against a deployment at all. Nothing below should be read as evidence that the
+deployed application does what this document describes — only that the code in this repository
+does. They are written out with the exact procedure so that whoever merges runs them, rather than
+nobody discovering later that nobody did.
 
 ### Run, with results
 
@@ -486,7 +487,7 @@ worth taking seriously rather than treating as a formality.
 
 ### Outstanding, and how to run them
 
-Run these once this branch is on `main` and the pipeline has deployed it, and record the results
+Run these against the deployed application once it carries this code, and record the results
 here. Each names the criterion it discharges.
 
 **C-8 — a 15 MB PDF uploads successfully.** Sign in at the deployed URL, create a notebook, and
