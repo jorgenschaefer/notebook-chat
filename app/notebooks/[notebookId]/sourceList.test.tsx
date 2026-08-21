@@ -240,6 +240,20 @@ describe('a source deleted from the list', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')?.hasAttribute('open')).toBeFalsy())
   })
 
+  it('puts the reader down on the list once the row they were standing on has gone', async () => {
+    const shown = renderSources(listed)
+
+    askToDelete('Arch construction')
+    confirmTheDeletion()
+    await waitFor(() => expect(onSourceDeleted).toHaveBeenCalled())
+
+    // The list without that source, as whoever holds it renders it once told: the menu the
+    // reader pressed in went with the row, so there is nobody left standing where they were.
+    shown.rerender(<SourceList sources={[listed[0]]} onSourceDeleted={onSourceDeleted} />)
+
+    expect(document.activeElement).toBe(shown.container.firstChild)
+  })
+
   it('says the deletion is under way, and takes no second press while it is', async () => {
     deleteSourceFromBrowserStub.mockReturnValue(new Promise(() => {}))
     renderSources(listed)

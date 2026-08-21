@@ -1,11 +1,12 @@
 'use client'
 
-import { Fragment, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { A_SOURCE_IS_NEEDED_FIRST, readAskedQuestion } from '@/lib/chat/askedQuestion'
 import { placeCitationMarkersInAnswer, type NumberedCitation } from '@/lib/chat/citationMarkers'
 import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
 import { ConfirmDialog } from '../confirmDialog'
 import { OverflowMenu } from '../overflowMenu'
+import { useConfirmedRemoval } from '../useConfirmedRemoval'
 import { askQuestionFromBrowser } from './askQuestionFromBrowser'
 import { CitationPanel } from './citationPanel'
 import { clearConversationFromBrowser } from './clearConversationFromBrowser'
@@ -38,13 +39,24 @@ export function Conversation({
   const [waitingOn, setWaitingOn] = useState<string | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [openedCitation, setOpenedCitation] = useState<NumberedCitation | null>(null)
-  const [clearingIsBeingConfirmed, setClearingIsBeingConfirmed] = useState(false)
-  const [clearing, setClearing] = useState(false)
-  const [clearingRefusal, setClearingRefusal] = useState<string | null>(null)
-  // Which clearing the dialog on the screen is waiting on. Nothing calls back a request that is
-  // already out, so one the reader has left behind is told apart from the current one by this
-  // rather than acted on when it lands.
-  const clearingsBegun = useRef(0)
+  const clearingTheConversation = useConfirmedRemoval({
+    async remove(id: string) {
+      const cleared = await clearConversationFromBrowser(id)
+
+      if (!cleared.cleared) {
+        return { removed: false, message: cleared.message }
+      }
+
+      // The conversation is gone whoever stayed to watch it go, so it leaves the screen either
+      // way: what is shown is what the notebook holds, and it holds nothing now.
+      setTurns([])
+      // The composer's complaint about a question that never went is about the exchange this
+      // has just emptied, as far as anyone reading the pane can tell.
+      setRefusal(null)
+
+      return { removed: true }
+    },
+  })
 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -52,7 +64,7 @@ export function Conversation({
     // A notebook with nothing indexed in it has nothing to answer from, a question already out
     // is one to wait for rather than to send again, and a clearing on its way is one this
     // exchange would be written down behind - into a conversation about to be emptied.
-    if (!questionable || waitingOn || clearing) {
+    if (!questionable || waitingOn || clearingTheConversation.removing) {
       return
     }
 
@@ -84,54 +96,6 @@ export function Conversation({
     setQuestion('')
   }
 
-  async function clear() {
-    const thisClearing = (clearingsBegun.current += 1)
-
-    setClearing(true)
-    setClearingRefusal(null)
-
-    const cleared = await clearConversationFromBrowser(notebookId)
-
-    // The conversation is gone whoever stayed to watch it go, so it leaves the screen either
-    // way: what is shown is what the notebook holds, and it holds nothing now.
-    if (cleared.cleared) {
-      setTurns([])
-      // The composer's complaint about a question that never went is about the exchange this
-      // has just emptied, as far as anyone reading the pane can tell.
-      setRefusal(null)
-    }
-
-    // A clearing the reader left behind: whatever it has to say about itself belongs to a dialog
-    // that is no longer the one in front of them.
-    if (thisClearing !== clearingsBegun.current) {
-      return
-    }
-
-    setClearing(false)
-
-    // The dialog is left open on what went wrong, so the reader reads it where they pressed and
-    // can press again without finding their way back through the menu.
-    if (!cleared.cleared) {
-      setClearingRefusal(cleared.message)
-      return
-    }
-
-    stopConfirmingTheClearing()
-  }
-
-  /**
-   * The dialog is gone, however it went - the way out, Escape, or the clearing it asked for
-   * having happened. Whatever is still out is left behind here, so that it neither writes its
-   * refusal into the next dialog nor greets it already working, and nothing of this one is left
-   * for the next to open on.
-   */
-  function stopConfirmingTheClearing(): void {
-    clearingsBegun.current += 1
-    setClearing(false)
-    setClearingRefusal(null)
-    setClearingIsBeingConfirmed(false)
-  }
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {/* The header is the conversation's own rather than the pane's around it, because what
@@ -151,7 +115,7 @@ export function Conversation({
               // written after a clearing that overtakes it - and lands in the conversation the
               // reader was just told had been emptied.
               unavailable: waitingOn !== null,
-              choose: () => setClearingIsBeingConfirmed(true),
+              choose: () => clearingTheConversation.startConfirming(notebookId),
             },
           ]}
         />
@@ -190,7 +154,7 @@ export function Conversation({
           <textarea
             rows={3}
             value={question}
-            disabled={!questionable || waitingOn !== null || clearing}
+            disabled={!questionable || waitingOn !== null || clearingTheConversation.removing}
             onChange={(typing) => setQuestion(typing.target.value)}
             placeholder="Ask a question about these sources."
             className="rounded-lg border px-3 py-2 font-normal disabled:opacity-60"
@@ -204,7 +168,7 @@ export function Conversation({
         )}
         <button
           type="submit"
-          disabled={!questionable || waitingOn !== null || clearing}
+          disabled={!questionable || waitingOn !== null || clearingTheConversation.removing}
           className="bg-primary text-primary-foreground self-end rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60"
         >
           Ask
@@ -212,14 +176,14 @@ export function Conversation({
       </form>
       <CitationPanel opened={openedCitation} onClose={() => setOpenedCitation(null)} />
       <ConfirmDialog
-        open={clearingIsBeingConfirmed}
+        open={clearingTheConversation.beingConfirmed !== null}
         title="Clear this conversation?"
         whatWillBeRemoved="Every question and answer in this notebook will be removed, along with the citations on them. The notebook’s sources are kept, and you can ask about them again."
         confirmLabel="Clear conversation"
-        confirming={clearing}
-        refusal={clearingRefusal}
-        onConfirm={clear}
-        onClose={stopConfirmingTheClearing}
+        confirming={clearingTheConversation.removing}
+        refusal={clearingTheConversation.refusal}
+        onConfirm={clearingTheConversation.removeIt}
+        onClose={clearingTheConversation.stopConfirming}
       />
     </div>
   )
