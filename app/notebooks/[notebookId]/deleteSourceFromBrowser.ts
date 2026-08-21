@@ -1,6 +1,4 @@
-import { askTheServerToRemove } from '../askTheServerToRemove'
-
-export type DeletedSource = { deleted: true } | { deleted: false; message: string }
+import { askTheServerToRemove, type Removal } from '../askTheServerToRemove'
 
 /**
  * What a reader is told when the refusal carried no reason of its own, or never arrived. Worded
@@ -15,11 +13,9 @@ const THE_SOURCE_COULD_NOT_BE_DELETED = 'The source could not be deleted. Try ag
  * way leaves the source both in the notebook and on the list, which is what lets the reader ask
  * for it again.
  */
-export async function deleteSourceFromBrowser(sourceId: string): Promise<DeletedSource> {
-  const removal = await askTheServerToRemove(
+export async function deleteSourceFromBrowser(sourceId: string): Promise<Removal> {
+  return askTheServerToRemove(
     `/api/sources/${encodeURIComponent(sourceId)}`,
     THE_SOURCE_COULD_NOT_BE_DELETED,
   )
-
-  return removal.removed ? { deleted: true } : { deleted: false, message: removal.message }
 }

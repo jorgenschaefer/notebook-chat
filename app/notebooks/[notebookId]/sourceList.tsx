@@ -29,17 +29,15 @@ export function SourceList({
   const movingOnFromADeletion = useRef(false)
   const deletingASource = useConfirmedRemoval({
     async remove(source: ListedSource) {
-      const deletion = await deleteSourceFromBrowser(source.id)
+      const removal = await deleteSourceFromBrowser(source.id)
 
-      if (!deletion.deleted) {
-        return { removed: false, message: deletion.message }
+      if (removal.removed) {
+        // The source is gone whoever stayed to watch it go, so it leaves the list either way:
+        // what a reader sees is what the notebook holds, and it no longer holds this.
+        onSourceDeleted(source.id)
       }
 
-      // The source is gone whoever stayed to watch it go, so it leaves the list either way: what
-      // a reader sees is what the notebook holds, and it no longer holds this.
-      onSourceDeleted(source.id)
-
-      return { removed: true }
+      return removal
     },
     whenItIsGone: () => {
       movingOnFromADeletion.current = true

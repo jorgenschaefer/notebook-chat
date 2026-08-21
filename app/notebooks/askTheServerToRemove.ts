@@ -13,9 +13,7 @@ export type Removal = { removed: true } | { removed: false; message: string }
  * Asks the server to remove one thing, and reports what came back.
  *
  * The protocol a removal that may find nothing there speaks, in one place: what is being removed
- * decides the address and the wording, and nothing else about the asking differs. Whoever calls
- * this puts the answer back into the words of their own removal, because "deleted" is what the
- * screens around them say.
+ * decides the address and the wording, and nothing else about the asking differs.
  *
  * Clearing a conversation asks in its own way rather than through this, and deliberately: a
  * notebook that is not there is not a conversation that was cleared, and its reader is told so

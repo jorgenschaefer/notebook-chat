@@ -48,7 +48,7 @@ describe('a source deleted from the notebook holding it', () => {
   it('comes back as deleted, which is the whole of what there is to say about it', async () => {
     answering(204)
 
-    await expect(deleteIt()).resolves.toEqual({ deleted: true })
+    await expect(deleteIt()).resolves.toEqual({ removed: true })
   })
 
   it('is deleted only on the one answer that says so, not on any agreeable status', async () => {
@@ -56,7 +56,7 @@ describe('a source deleted from the notebook holding it', () => {
     // off the screen while the notebook still holds it.
     answering(200)
 
-    await expect(deleteIt()).resolves.toMatchObject({ deleted: false })
+    await expect(deleteIt()).resolves.toMatchObject({ removed: false })
   })
 
   it('is deleted when the server has no such source, that being the state asked for', async () => {
@@ -64,14 +64,14 @@ describe('a source deleted from the notebook holding it', () => {
     // reader wanted, and telling them it went wrong would be telling them to try it again.
     answering(404, { message: 'No such source.' })
 
-    await expect(deleteIt()).resolves.toEqual({ deleted: true })
+    await expect(deleteIt()).resolves.toEqual({ removed: true })
   })
 
   it('carries back the reason the server gave, which is worded for a reader', async () => {
     answering(503, { message: 'This source could not be removed from the search index.' })
 
     await expect(deleteIt()).resolves.toEqual({
-      deleted: false,
+      removed: false,
       message: 'This source could not be removed from the search index.',
     })
   })
@@ -79,16 +79,19 @@ describe('a source deleted from the notebook holding it', () => {
   it('says something of its own when the refusal carried no words for a reader', async () => {
     answering(502, '<html>a gateway said no</html>')
 
-    const deletion = await deleteIt()
+    const removal = await deleteIt()
 
-    expect(deletion).toMatchObject({ deleted: false })
-    expect(deletion).not.toMatchObject({ message: expect.stringContaining('html') })
+    expect(removal).toMatchObject({ removed: false })
+    expect(removal).not.toMatchObject({ message: expect.stringContaining('html') })
   })
 
   it('says something of its own when no answer arrived at all', async () => {
     fetchStub.mockRejectedValue(new Error('the connection went'))
 
-    await expect(deleteIt()).resolves.toMatchObject({ deleted: false, message: expect.any(String) })
+    await expect(deleteIt()).resolves.toEqual({
+      removed: false,
+      message: 'The source could not be deleted. Try again in a moment.',
+    })
   })
 
   it('gives the request up rather than waiting on a connection that hangs', async () => {

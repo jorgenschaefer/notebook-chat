@@ -19,23 +19,21 @@ export function DeleteNotebookMenu({ notebook }: { notebook: { id: string; title
   const router = useRouter()
   const deletingTheNotebook = useConfirmedRemoval({
     async remove({ id }: { id: string }) {
-      const deletion = await deleteNotebookFromBrowser(id)
+      const removal = await deleteNotebookFromBrowser(id)
 
-      if (!deletion.deleted) {
-        return { removed: false, message: deletion.message }
+      if (removal.removed) {
+        // The notebook is gone whoever stayed to watch it go, so the reader is taken off it
+        // either way: what is on the screen is a notebook that no longer exists.
+        //
+        // Replaced rather than pushed, so that the notebook that has just gone is not somewhere
+        // Back returns to - and so that a reader deleting from the list stays where they are.
+        router.replace('/notebooks')
+        // The list is rendered on the server for whoever the cookie names, so the cached render
+        // holding this notebook goes with it.
+        router.refresh()
       }
 
-      // The notebook is gone whoever stayed to watch it go, so the reader is taken off it either
-      // way: what is on the screen is a notebook that no longer exists.
-      //
-      // Replaced rather than pushed, so that the notebook that has just gone is not somewhere
-      // Back returns to - and so that a reader deleting from the list stays where they are.
-      router.replace('/notebooks')
-      // The list is rendered on the server for whoever the cookie names, so the cached render
-      // holding this notebook goes with it.
-      router.refresh()
-
-      return { removed: true }
+      return removal
     },
   })
 

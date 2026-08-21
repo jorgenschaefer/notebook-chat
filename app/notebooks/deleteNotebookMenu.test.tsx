@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
+import type { Removal } from './askTheServerToRemove'
 import { deleteNotebookFromBrowser } from './deleteNotebookFromBrowser'
 import { DeleteNotebookMenu } from './deleteNotebookMenu'
 
@@ -43,7 +44,7 @@ beforeEach(() => {
   replace.mockReset()
   refresh.mockReset()
   deleteNotebookFromBrowserStub.mockReset()
-  deleteNotebookFromBrowserStub.mockResolvedValue({ deleted: true })
+  deleteNotebookFromBrowserStub.mockResolvedValue({ removed: true })
 })
 
 afterEach(() => {
@@ -145,6 +146,29 @@ describe('a notebook that has been deleted', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')?.hasAttribute('open')).toBeFalsy())
   })
 
+  it('takes its reader off it even when they walked away before it landed', async () => {
+    let itIsGone: (removal: Extract<Removal, { removed: true }>) => void = () => {}
+    deleteNotebookFromBrowserStub.mockReturnValue(
+      new Promise((settle) => {
+        itIsGone = settle
+      }),
+    )
+    renderTheMenu()
+
+    askToDelete()
+    confirmTheDeletion()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    // Nothing calls the deletion back, so it lands on a reader who is no longer watching for it.
+    // The notebook is gone all the same, and what they are looking at is a page with nothing
+    // behind it any more.
+    await act(async () => {
+      itIsGone({ removed: true })
+    })
+
+    expect(replace).toHaveBeenCalledWith('/notebooks')
+  })
+
   it('says the deletion is under way, and takes no second press while it is', async () => {
     deleteNotebookFromBrowserStub.mockReturnValue(new Promise(() => {}))
     renderTheMenu()
@@ -180,7 +204,7 @@ describe('a notebook that has been deleted', () => {
 describe('a notebook the server would not delete', () => {
   beforeEach(() => {
     deleteNotebookFromBrowserStub.mockResolvedValue({
-      deleted: false,
+      removed: false,
       message: 'This notebook could not be removed from the search index.',
     })
   })
@@ -239,7 +263,7 @@ describe('a notebook the server would not delete', () => {
   })
 
   it('opens on a fresh dialog, rather than on a refusal from an attempt that was walked away from', async () => {
-    let refuse: (refusal: { deleted: false; message: string }) => void = () => {}
+    let refuse: (refusal: Extract<Removal, { removed: false }>) => void = () => {}
     deleteNotebookFromBrowserStub.mockReturnValue(
       new Promise((settle) => {
         refuse = settle
@@ -255,7 +279,7 @@ describe('a notebook the server would not delete', () => {
     // The abandoned attempt lands while the reader is looking at the dialog they opened after
     // it: what it has to say about itself is about a dialog that is no longer there.
     await act(async () => {
-      refuse({ deleted: false, message: 'This notebook could not be deleted.' })
+      refuse({ removed: false, message: 'This notebook could not be deleted.' })
     })
 
     expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull()

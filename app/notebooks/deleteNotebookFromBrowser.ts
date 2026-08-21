@@ -1,6 +1,4 @@
-import { askTheServerToRemove } from './askTheServerToRemove'
-
-export type DeletedNotebook = { deleted: true } | { deleted: false; message: string }
+import { askTheServerToRemove, type Removal } from './askTheServerToRemove'
 
 /**
  * What a reader is told when the refusal carried no reason of its own, or never arrived. Worded
@@ -15,11 +13,9 @@ const THE_NOTEBOOK_COULD_NOT_BE_DELETED = 'The notebook could not be deleted. Tr
  * way leaves the notebook and everything in it exactly as it was, which is what lets the reader
  * ask for it again.
  */
-export async function deleteNotebookFromBrowser(notebookId: string): Promise<DeletedNotebook> {
-  const removal = await askTheServerToRemove(
+export async function deleteNotebookFromBrowser(notebookId: string): Promise<Removal> {
+  return askTheServerToRemove(
     `/api/notebooks/${encodeURIComponent(notebookId)}`,
     THE_NOTEBOOK_COULD_NOT_BE_DELETED,
   )
-
-  return removal.removed ? { deleted: true } : { deleted: false, message: removal.message }
 }

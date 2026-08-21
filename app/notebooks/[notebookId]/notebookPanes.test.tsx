@@ -46,7 +46,7 @@ beforeEach(() => {
   // jsdom implements none of what a browser does with either.
   standInForTheBrowsersModalDialogs()
   deleteSourceFromBrowserStub.mockReset()
-  deleteSourceFromBrowserStub.mockResolvedValue({ deleted: true })
+  deleteSourceFromBrowserStub.mockResolvedValue({ removed: true })
   getSourcesInNotebookFromBrowserStub.mockReset()
   getSourcesInNotebookFromBrowserStub.mockResolvedValue({
     answered: false,

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListedSource, SourceStatus } from '@/lib/notebooks/notebookStore'
 import { standInForTheBrowsersModalDialogs, stopStandingInForThem } from '@/tests/modalDialog'
+import type { Removal } from '../askTheServerToRemove'
 import { deleteSourceFromBrowser } from './deleteSourceFromBrowser'
 import { SourceList } from './sourceList'
 
@@ -55,7 +56,7 @@ beforeEach(() => {
   standInForTheBrowsersModalDialogs()
   onSourceDeleted.mockReset()
   deleteSourceFromBrowserStub.mockReset()
-  deleteSourceFromBrowserStub.mockResolvedValue({ deleted: true })
+  deleteSourceFromBrowserStub.mockResolvedValue({ removed: true })
 })
 
 afterEach(() => {
@@ -254,6 +255,29 @@ describe('a source deleted from the list', () => {
     expect(document.activeElement).toBe(shown.container.firstChild)
   })
 
+  it('leaves the list even when the reader walked away before it landed', async () => {
+    let itIsGone: (removal: Extract<Removal, { removed: true }>) => void = () => {}
+    deleteSourceFromBrowserStub.mockReturnValue(
+      new Promise((settle) => {
+        itIsGone = settle
+      }),
+    )
+    renderSources(listed)
+
+    askToDelete('Arch construction')
+    confirmTheDeletion()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    // Nothing calls the deletion back, so it lands on a reader who is no longer watching for it.
+    // The source is gone from the notebook all the same, and a list still holding it would be a
+    // list of something that is not there.
+    await act(async () => {
+      itIsGone({ removed: true })
+    })
+
+    expect(onSourceDeleted).toHaveBeenCalledWith('arch-construction')
+  })
+
   it('says the deletion is under way, and takes no second press while it is', async () => {
     deleteSourceFromBrowserStub.mockReturnValue(new Promise(() => {}))
     renderSources(listed)
@@ -272,7 +296,7 @@ describe('a source deleted from the list', () => {
 describe('a source the server would not delete', () => {
   beforeEach(() => {
     deleteSourceFromBrowserStub.mockResolvedValue({
-      deleted: false,
+      removed: false,
       message: 'This source could not be removed from the search index.',
     })
   })

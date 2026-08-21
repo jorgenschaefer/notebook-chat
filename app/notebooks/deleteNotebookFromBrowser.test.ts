@@ -48,7 +48,7 @@ describe('a notebook deleted by its owner', () => {
   it('comes back as deleted, which is the whole of what there is to say about it', async () => {
     answering(204)
 
-    await expect(deleteIt()).resolves.toEqual({ deleted: true })
+    await expect(deleteIt()).resolves.toEqual({ removed: true })
   })
 
   it('is given up on rather than waited on forever, a hanging connection being no answer', async () => {
@@ -62,7 +62,7 @@ describe('a notebook deleted by its owner', () => {
     )
 
     await expect(deleteIt()).resolves.toEqual({
-      deleted: false,
+      removed: false,
       message: 'The notebook could not be deleted. Try again in a moment.',
     })
     expect(AbortSignal.timeout).toHaveBeenCalledWith(10_000)
@@ -73,7 +73,7 @@ describe('a notebook that is not there to delete', () => {
   it('counts as deleted, that being the state its owner asked for', async () => {
     answering(404, { message: 'No such notebook.' })
 
-    await expect(deleteIt()).resolves.toEqual({ deleted: true })
+    await expect(deleteIt()).resolves.toEqual({ removed: true })
   })
 })
 
@@ -82,7 +82,7 @@ describe('a notebook the server would not delete', () => {
     answering(503, { message: 'This notebook could not be removed from the search index.' })
 
     await expect(deleteIt()).resolves.toEqual({
-      deleted: false,
+      removed: false,
       message: 'This notebook could not be removed from the search index.',
     })
   })
@@ -90,17 +90,17 @@ describe('a notebook the server would not delete', () => {
   it('is reported in words of our own when the refusal carried none', async () => {
     answering(500)
 
-    const deletion = await deleteIt()
+    const removal = await deleteIt()
 
-    expect(deletion).toMatchObject({ deleted: false, message: expect.stringMatching(/again/i) })
+    expect(removal).toMatchObject({ removed: false, message: expect.stringMatching(/again/i) })
   })
 
   it('is reported the same way when the answer never arrived at all', async () => {
     fetchStub.mockRejectedValue(new Error('the connection went'))
 
-    const deletion = await deleteIt()
+    const removal = await deleteIt()
 
-    expect(deletion).toMatchObject({ deleted: false, message: expect.stringMatching(/again/i) })
+    expect(removal).toMatchObject({ removed: false, message: expect.stringMatching(/again/i) })
   })
 
   it('takes no agreeable status for an answer, only the one that says it is gone', async () => {
@@ -108,6 +108,6 @@ describe('a notebook the server would not delete', () => {
     // notebook off the screen while the account still holds every word of it.
     answering(200, { message: 'you are behind a captive portal' })
 
-    await expect(deleteIt()).resolves.toMatchObject({ deleted: false })
+    await expect(deleteIt()).resolves.toMatchObject({ removed: false })
   })
 })
