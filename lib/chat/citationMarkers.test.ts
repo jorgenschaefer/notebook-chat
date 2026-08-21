@@ -23,17 +23,30 @@ const aCitation = (overrides: Partial<Citation> = {}): Citation => ({
   ...overrides,
 })
 
-/** The answer as it reads with its markers written in, which is what a reader sees. */
-const asRead = (answer: string, citations: Citation[]) =>
-  placeCitationMarkersInAnswer(answer, citations)
-    .map(({ text, markers }) => text + markers.map(({ number }) => `[${number}]`).join(''))
-    .join('')
+/**
+ * The answer as it reads with its markers written in, which is what a reader sees.
+ *
+ * The offsets count characters, so writing the markers in is slicing the answer at them - which
+ * is the whole of what a caller has to do with them, and so the clearest thing to assert on.
+ */
+const asRead = (answer: string, citations: Citation[]) => {
+  const placed = placeCitationMarkersInAnswer(answer, citations)
+  let read = 0
+
+  const marked = placed.map(({ number, offset }) => {
+    const upToHere = answer.slice(read, offset)
+    read = offset
+
+    return `${upToHere}[${number}]`
+  })
+
+  return marked.join('') + answer.slice(read)
+}
 
 describe('an answer nothing was grounded in', () => {
-  it('reads as itself, in one stretch carrying no marker', () => {
-    expect(placeCitationMarkersInAnswer(THE_ANSWER, [])).toEqual([
-      { text: THE_ANSWER, markers: [] },
-    ])
+  it('is marked nowhere, and so reads as itself', () => {
+    expect(placeCitationMarkersInAnswer(THE_ANSWER, [])).toEqual([])
+    expect(asRead(THE_ANSWER, [])).toBe(THE_ANSWER)
   })
 })
 
@@ -53,8 +66,8 @@ describe('a marker on an answer', () => {
   it('carries the citation it stands for, so a reader can open what it points at', () => {
     const citation = aCitation()
 
-    expect(placeCitationMarkersInAnswer(THE_ANSWER, [citation])[0].markers).toEqual([
-      { number: 1, citation },
+    expect(placeCitationMarkersInAnswer(THE_ANSWER, [citation])).toEqual([
+      { number: 1, citation, offset: 37 },
     ])
   })
 })
@@ -75,14 +88,14 @@ describe('the markers on one answer', () => {
     ).toBe('Die Bögen über dem Tal wurden gelegt.[1][2] Sie tragen die Rinne.')
   })
 
-  it('leave the answer itself untouched however many of them there are', () => {
-    const parts = placeCitationMarkersInAnswer(THE_ANSWER, [
+  it('stand somewhere in the answer and nowhere past its end, however many of them there are', () => {
+    const placed = placeCitationMarkersInAnswer(THE_ANSWER, [
       aCitation(),
       aCitation({ endIndex: 4 }),
       aCitation({ endIndex: AFTER_THE_ANSWER }),
     ])
 
-    expect(parts.map(({ text }) => text).join('')).toBe(THE_ANSWER)
+    expect(placed.map(({ offset }) => offset)).toEqual([37, 37, THE_ANSWER.length])
   })
 })
 
@@ -91,23 +104,18 @@ describe('an answer carrying a character a decoder is tempted to swallow', () =>
     // A zero-width no-break space at the front of a stretch is a byte order mark to a decoder
     // that is looking for one, and it is dropped rather than decoded. It is a character of the
     // answer here, and one taken out of the front moves every offset counted from there.
-    expect(asRead('\uFEFFDie Bögen', [])).toBe('\uFEFFDie Bögen')
-    expect(asRead('a\uFEFFb', [aCitation({ endIndex: 1 })])).toBe('a[1]\uFEFFb')
+    expect(asRead('﻿Die Bögen', [])).toBe('﻿Die Bögen')
+    expect(asRead('a﻿b', [aCitation({ endIndex: 1 })])).toBe('a[1]﻿b')
   })
 })
 
 describe('a stretch that ends part way through a character', () => {
-  it('is cut at the end of that character, so no letter of the answer comes apart', () => {
-    // Six bytes into this answer is the middle of the umlaut, and a cut made there leaves a
-    // replacement character on both sides of it - two letters the reader never wrote, in place
-    // of the one they did.
+  it('is measured to the end of that character, so no letter of the answer comes apart', () => {
+    // Six bytes into this answer is the middle of the umlaut, and an offset left there would cut
+    // it in two - leaving a replacement character on both sides of the marker, two letters the
+    // reader never wrote in place of the one they did.
     expect(asRead('Die Bögen', [aCitation({ endIndex: 6 })])).toBe('Die Bö[1]gen')
-  })
-
-  it('leaves the answer itself whole, which is what the cut is being made in', () => {
-    const parts = placeCitationMarkersInAnswer('Die Bögen', [aCitation({ endIndex: 6 })])
-
-    expect(parts.map(({ text }) => text).join('')).toBe('Die Bögen')
+    expect(placeCitationMarkersInAnswer('Die Bögen', [aCitation({ endIndex: 6 })])[0].offset).toBe(6)
   })
 })
 

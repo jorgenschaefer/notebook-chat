@@ -326,6 +326,12 @@ application never holds a retrieved chunk before generation. A document that car
 influence an answer. Citations are the mitigation that does hold: they come only from grounding
 metadata, so a claim can always be checked against what was actually retrieved.
 
+An answer renders as Markdown, which is why it renders only *some* of it: raw HTML is never
+rendered, and links and images render as their text. An answer therefore holds nothing to follow
+and nothing that reaches the network — an image would be fetched before a reader could decide
+anything, which is what would turn an injected one into a beacon. `ARCHITECTURE.md`'s **Residual
+risks** carries the whole of it.
+
 **Several properties are not covered by CI.** Direct-to-Blob upload of a large PDF, end-to-end
 answer latency, the refusal of an unauthenticated fetch of a stored object, the queue round-trip,
 and whether the model actually declines an unanswerable question are each verified by hand, and

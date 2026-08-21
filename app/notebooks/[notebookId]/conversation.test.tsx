@@ -111,6 +111,20 @@ describe('the conversation a notebook holds', () => {
     expect(said().getByText('Roman engineers.').closest('li')?.className).toContain('self-start')
   })
 
+  it('reads an answer as the Markdown it was written in, and a question as it was typed', () => {
+    renderConversation({
+      conversation: [
+        turn('USER', 'What about **the arches**?'),
+        turn('ASSISTANT', 'They rest on **tufa**.'),
+      ],
+    })
+
+    // A reader's own words are shown back to them exactly as they wrote them, stars and all.
+    // The model's are the ones written in Markdown, and the only ones read as it.
+    expect(said().getByText('What about **the arches**?')).toBeDefined()
+    expect(said().getByText('tufa').tagName).toBe('STRONG')
+  })
+
   it('is spoken as it changes, for a reader who is not watching the pane', () => {
     renderConversation({ conversation: answered })
 

@@ -1,9 +1,10 @@
 'use client'
 
-import { Fragment, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { A_SOURCE_IS_NEEDED_FIRST, readAskedQuestion } from '@/lib/chat/askedQuestion'
 import { placeCitationMarkersInAnswer, type NumberedCitation } from '@/lib/chat/citationMarkers'
-import type { ConversationTurn } from '@/lib/notebooks/notebookStore'
+import type { Citation, ConversationTurn } from '@/lib/notebooks/notebookStore'
+import { AnswerWithCitations } from './answerWithCitations'
 import { ConfirmDialog } from '../confirmDialog'
 import { OverflowMenu } from '../overflowMenu'
 import { useConfirmedRemoval } from '../useConfirmedRemoval'
@@ -192,10 +193,14 @@ export function Conversation({
 /**
  * The reader's own turns pushed to the end of the column, and the answers to the start.
  *
- * An answer carries its markers where the stretches they ground end, and the citations behind
- * them underneath it. Nothing about either is read out of what the model wrote: the places come
- * from the offsets stored with the citations, so a bracketed number in the prose is prose, and a
- * marker stands where it stood when the answer was written however often the page is reloaded.
+ * An answer is read as the Markdown the model wrote it in, carrying its markers where the
+ * stretches they ground end and the citations behind them underneath it. Nothing about either is
+ * read out of what the model wrote: the places come from the offsets stored with the citations,
+ * so a bracketed number in the prose is prose, and a marker stands where it stood when the answer
+ * was written however often the page is reloaded.
+ *
+ * A reader's own question is not read as Markdown. It is shown as they typed it, because that is
+ * what they wrote and what they will recognise having asked.
  */
 function TurnOnScreen({
   turn,
@@ -204,45 +209,33 @@ function TurnOnScreen({
   turn: ConversationTurn
   onOpenCitation: (citation: NumberedCitation) => void
 }) {
-  const marked = placeCitationMarkersInAnswer(turn.body, turn.citations)
-  const cited = marked.flatMap(({ markers }) => markers)
+  if (turn.author === 'USER') {
+    return (
+      <li className="bg-muted max-w-[80%] self-end rounded-lg px-3 py-2 text-sm whitespace-pre-wrap">
+        {turn.body}
+      </li>
+    )
+  }
+
+  const cited = placeCitationMarkersInAnswer(turn.body, turn.citations)
 
   return (
-    <li
-      className={
-        turn.author === 'USER'
-          ? 'bg-muted max-w-[80%] self-end rounded-lg px-3 py-2 text-sm whitespace-pre-wrap'
-          : 'flex max-w-[80%] flex-col gap-2 self-start rounded-lg border px-3 py-2 text-sm'
-      }
-    >
-      <span className="whitespace-pre-wrap">
-        {marked.map(({ text, markers }, stretch) => (
-          <Fragment key={stretch}>
-            {text}
-            {markers.map((marker) => (
-              <button
-                key={marker.citation.id}
-                type="button"
-                aria-label={`Citation ${marker.number}`}
-                onClick={() => onOpenCitation(marker)}
-                className="text-primary align-super text-[0.65rem] font-semibold"
-              >
-                {marker.number}
-              </button>
-            ))}
-          </Fragment>
-        ))}
-      </span>
+    <li className="flex max-w-[80%] flex-col gap-2 self-start rounded-lg border px-3 py-2 text-sm">
+      <AnswerWithCitations
+        body={turn.body}
+        citations={turn.citations}
+        onOpenCitation={onOpenCitation}
+      />
       {cited.length > 0 && (
         <ul aria-label="Citations" className="flex flex-col items-start gap-1 border-t pt-2">
-          {cited.map((marker) => (
-            <li key={marker.citation.id}>
+          {cited.map(({ number, citation }) => (
+            <li key={citation.id}>
               <button
                 type="button"
-                onClick={() => onOpenCitation(marker)}
+                onClick={() => onOpenCitation({ number, citation })}
                 className="text-muted-foreground text-left text-xs underline-offset-2 hover:underline"
               >
-                {`Citation ${marker.number}: ${whatItRestsOn(marker)}`}
+                {`Citation ${number}: ${whatItRestsOn(citation)}`}
               </button>
             </li>
           ))}
@@ -253,7 +246,7 @@ function TurnOnScreen({
 }
 
 /** The source a citation names, with the page for one that has pages - or that it is gone. */
-function whatItRestsOn({ citation: { source, pageNumber } }: NumberedCitation): string {
+function whatItRestsOn({ source, pageNumber }: Citation): string {
   if (!source) {
     return 'source removed'
   }
