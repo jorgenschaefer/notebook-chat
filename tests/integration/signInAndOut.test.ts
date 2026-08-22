@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POST as signInRoute } from '@/app/api/auth/sign-in/route'
 import { POST as signOutRoute } from '@/app/api/auth/sign-out/route'
 import { getCurrentUserIdForRequest } from '@/lib/auth/currentUser'
+import { FAILED_SIGN_INS_PER_CLIENT_ADDRESS, FAILED_SIGN_INS_PER_EMAIL } from '@/lib/auth/signIn'
 import { hashSessionToken } from '@/lib/auth/sessionToken'
 import { prisma } from '@/lib/db/prismaClient'
 import { getUserByEmail } from '@/lib/users/userStore'
@@ -19,6 +20,20 @@ async function sessionsOfTestAccount(): Promise<number> {
   return prisma.session.count({ where: { user: { email: { endsWith: testDomain } } } })
 }
 
+/**
+ * Strings submitted in place of the account's email address: `%` is no address at all, which is
+ * the point of it - what arrives in the field is whatever the caller chose to send.
+ */
+const resemblancesOfTheAccount = [
+  `%${testDomain}`,
+  `reviewe_${testDomain}`,
+  '%',
+  email.toUpperCase(),
+]
+
+/** The block reserved for documentation, so no test can reach an address that is anyone's. */
+const clientAddressBlock = '198.51.100.'
+
 /** A fresh address per test, so one test's failed attempts never count against another's. */
 let clientAddress = ''
 let attemptNumber = 0
@@ -26,7 +41,7 @@ let attemptNumber = 0
 function nextAddress(): string {
   attemptNumber += 1
 
-  return `198.51.100.${attemptNumber}`
+  return `${clientAddressBlock}${attemptNumber}`
 }
 
 function attemptSignIn(
@@ -58,11 +73,41 @@ function requestCarrying(token: string): NextRequest {
   })
 }
 
+/**
+ * Sign-in counters keyed by a string of the shape this file submits, whatever window they are in.
+ *
+ * Picked out by their subjects, where the cleanup below picks its rows by their scope: a check
+ * written the same way as the deletion could only find that the deletion deleted what it was
+ * told to. Rows of another scope are left out because they are not this file's to clear away,
+ * and a check that failed on one would fail on it for ever.
+ */
+async function countersThisFileCouldHaveLeft(): Promise<number> {
+  return prisma.rateLimitCounter.count({
+    where: {
+      scope: { startsWith: 'failedSignIns' },
+      OR: [
+        { subject: { contains: testDomain, mode: 'insensitive' } },
+        { subject: { startsWith: clientAddressBlock } },
+        { subject: { in: resemblancesOfTheAccount } },
+      ],
+    },
+  })
+}
+
 async function removeTestData(): Promise<void> {
   await removeTestAccounts(testDomain)
+  await forgetEveryCountedSignIn()
+}
+
+/**
+ * By the scopes rather than by the subjects counted in them: a subject is whatever string was
+ * submitted, so anything narrower has to be kept in step with every string the tests send, and
+ * what it misses is counted against the next run of this file.
+ */
+async function forgetEveryCountedSignIn(): Promise<void> {
   await prisma.rateLimitCounter.deleteMany({
     where: {
-      OR: [{ subject: { endsWith: testDomain } }, { subject: { startsWith: '198.51.100.' } }],
+      scope: { in: [FAILED_SIGN_INS_PER_EMAIL.scope, FAILED_SIGN_INS_PER_CLIENT_ADDRESS.scope] },
     },
   })
 }
@@ -122,12 +167,7 @@ describe('an email that is not the one an account holds', () => {
   it('reaches no account by resembling one, whatever the password submitted with it', async () => {
     // The address is matched, not pattern-matched: were it ever compared with `like` or `ilike`,
     // these would each reach the account above without anyone having had to know its address.
-    for (const resemblance of [
-      `%${testDomain}`,
-      `reviewe_${testDomain}`,
-      '%',
-      `${email.toUpperCase()}`,
-    ]) {
+    for (const resemblance of resemblancesOfTheAccount) {
       expect((await attemptSignIn({ email: resemblance, password })).status, resemblance).toBe(401)
     }
   })
@@ -327,5 +367,37 @@ describe('the accounts the seed script creates', () => {
     for (const account of seeded) {
       expect((await attemptSignIn(account)).status, account.email).toBe(204)
     }
+  })
+})
+
+describe('the rate-limit counters this file fills up', () => {
+  it('are all cleared away again, including those keyed by a string that is no address at all', async () => {
+    for (const resemblance of resemblancesOfTheAccount) {
+      await attemptSignIn({ email: resemblance, password })
+    }
+    expect(await countersThisFileCouldHaveLeft()).toBeGreaterThan(0)
+
+    await removeTestData()
+
+    // A counter left behind counts the next run of this file as a continuation of this one, and
+    // the eleventh run inside one window is answered 429 where the test above expects 401.
+    expect(await countersThisFileCouldHaveLeft()).toBe(0)
+  })
+
+  it('are cleared even when it was an earlier run that filled them, since a run can be interrupted', async () => {
+    // A subject no test here submits: one that any of them does would be cleared away as this
+    // run's own, and the counters an interrupted run leaves are exactly the ones nobody recorded.
+    await prisma.rateLimitCounter.create({
+      data: {
+        scope: FAILED_SIGN_INS_PER_EMAIL.scope,
+        subject: `an-interrupted-run${testDomain}`,
+        windowStart: new Date('2026-03-01T12:00:00.000Z'),
+        attempts: 1,
+      },
+    })
+
+    await removeTestData()
+
+    expect(await countersThisFileCouldHaveLeft()).toBe(0)
   })
 })

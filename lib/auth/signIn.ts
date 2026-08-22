@@ -25,14 +25,14 @@ const fifteenMinutes = 15 * 60 * 1000
  * existed only for real accounts would make being rate-limited an answer to "does this account
  * exist".
  */
-const failedSignInsPerEmail: RateLimit = {
+export const FAILED_SIGN_INS_PER_EMAIL: RateLimit = {
   scope: 'failedSignInsPerEmail',
   attempts: 10,
   windowMs: fifteenMinutes,
 }
 
 /** Wider than the per-email limit, since one address is a whole household or office. */
-const failedSignInsPerClientAddress: RateLimit = {
+export const FAILED_SIGN_INS_PER_CLIENT_ADDRESS: RateLimit = {
   scope: 'failedSignInsPerClientAddress',
   attempts: 20,
   windowMs: fifteenMinutes,
@@ -47,8 +47,8 @@ export async function signIn(
   // Both limits are counted before either is judged, so that attempts made against an email
   // that is already locked still count against the address making them.
   const attempts = [
-    await countAttemptAgainstRateLimit(failedSignInsPerEmail, email),
-    await countAttemptAgainstRateLimit(failedSignInsPerClientAddress, clientAddress),
+    await countAttemptAgainstRateLimit(FAILED_SIGN_INS_PER_EMAIL, email),
+    await countAttemptAgainstRateLimit(FAILED_SIGN_INS_PER_CLIENT_ADDRESS, clientAddress),
   ]
   const overLimit = attempts.find((attempt) => !attempt.withinLimit)
 
