@@ -13,28 +13,21 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const answering = (status: number, body?: unknown) =>
-  fetchStub.mockResolvedValue(
-    body === undefined
-      ? new Response(null, { status })
-      : new Response(JSON.stringify(body), {
-          status,
-          headers: { 'content-type': 'application/json' },
-        }),
-  )
+const answering = (status: number) => fetchStub.mockResolvedValue(new Response(null, { status }))
 
 const deleteIt = (notebookId = 'roman-aqueducts') => deleteNotebookFromBrowser(notebookId)
 
+// How a removal is asked for, and which answer to it means what, is the removal protocol's, and
+// is pinned beside it in `askTheServerToRemove.test.ts`. What this function decides - the address
+// and the wording it hands in - and that it hands the protocol's answer back, is below.
+
 describe('a notebook deleted by its owner', () => {
-  it('is asked for as the removal of that notebook', async () => {
+  it('is asked for at that notebook’s address', async () => {
     answering(204)
 
     await deleteIt()
 
-    expect(fetchStub).toHaveBeenCalledWith(
-      '/api/notebooks/roman-aqueducts',
-      expect.objectContaining({ method: 'DELETE' }),
-    )
+    expect(fetchStub.mock.calls[0][0]).toBe('/api/notebooks/roman-aqueducts')
   })
 
   it('escapes the notebook id, which arrives from a record rather than from us', async () => {
@@ -50,64 +43,15 @@ describe('a notebook deleted by its owner', () => {
 
     await expect(deleteIt()).resolves.toEqual({ removed: true })
   })
+})
 
-  it('is given up on rather than waited on forever, a hanging connection being no answer', async () => {
-    // The deadline as the browser would fire it: the signal is already spent, and the request
-    // ends on it rather than on anything the server said.
-    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(
-      AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError')),
-    )
-    fetchStub.mockImplementation((_url: string, sent: { signal: AbortSignal }) =>
-      Promise.reject(sent.signal.reason),
-    )
+describe('a notebook the server would not delete', () => {
+  it('is reported in words of our own when the refusal carried none', async () => {
+    answering(500)
 
     await expect(deleteIt()).resolves.toEqual({
       removed: false,
       message: 'The notebook could not be deleted. Try again in a moment.',
     })
-    expect(AbortSignal.timeout).toHaveBeenCalledWith(10_000)
-  })
-})
-
-describe('a notebook that is not there to delete', () => {
-  it('counts as deleted, that being the state its owner asked for', async () => {
-    answering(404, { message: 'No such notebook.' })
-
-    await expect(deleteIt()).resolves.toEqual({ removed: true })
-  })
-})
-
-describe('a notebook the server would not delete', () => {
-  it('comes back with what the server said, which is worded for its reader', async () => {
-    answering(503, { message: 'This notebook could not be removed from the search index.' })
-
-    await expect(deleteIt()).resolves.toEqual({
-      removed: false,
-      message: 'This notebook could not be removed from the search index.',
-    })
-  })
-
-  it('is reported in words of our own when the refusal carried none', async () => {
-    answering(500)
-
-    const removal = await deleteIt()
-
-    expect(removal).toMatchObject({ removed: false, message: expect.stringMatching(/again/i) })
-  })
-
-  it('is reported the same way when the answer never arrived at all', async () => {
-    fetchStub.mockRejectedValue(new Error('the connection went'))
-
-    const removal = await deleteIt()
-
-    expect(removal).toMatchObject({ removed: false, message: expect.stringMatching(/again/i) })
-  })
-
-  it('takes no agreeable status for an answer, only the one that says it is gone', async () => {
-    // A gateway or a captive portal answering `200` in its place would otherwise take the
-    // notebook off the screen while the account still holds every word of it.
-    answering(200, { message: 'you are behind a captive portal' })
-
-    await expect(deleteIt()).resolves.toMatchObject({ removed: false })
   })
 })
