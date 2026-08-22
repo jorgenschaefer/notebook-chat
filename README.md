@@ -334,7 +334,8 @@ risks** carries the whole of it.
 
 **Several properties are not covered by CI.** Direct-to-Blob upload of a large PDF, end-to-end
 answer latency, the refusal of an unauthenticated fetch of a stored object, the queue round-trip,
-and whether the model actually declines an unanswerable question are each verified by hand, and
-`ARCHITECTURE.md` records both the results of the checks already run and the exact procedure for
-the ones still outstanding. There is no browser-level test suite, so the reviewer's path through
-the product is the one thing no test protects.
+whether the model actually declines an unanswerable question, and the seeded accounts signing in
+at the deployed URL are each verified by hand, and `ARCHITECTURE.md`'s *Manual verification*
+records what each of those checks was run against and the numbers it produced. The seventh, a
+reviewer's own path through the deployed product, is the one still to be walked: there is no
+browser-level test suite, so that path is the one thing no test protects.

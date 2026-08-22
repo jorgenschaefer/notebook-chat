@@ -418,18 +418,33 @@ tracker are prerequisites for the rest of this list, not an item on it.
 
 ## Manual verification
 
-Six checks cannot run in CI, either because they are platform properties a stub cannot
-demonstrate or because they are properties of a live model: **C-8, C-10, C-14, US-0.2, US-0.3 and
-US-8.3**. Three of them have been run and are recorded below with their results, along with a
-partial observation towards a fourth.
+Seven checks cannot run in CI, either because they are platform properties a stub cannot
+demonstrate, because they are properties of a live model, or because they are the reviewer's own
+walk-through of the deployed product: **C-8, C-10, C-14, US-0.2, US-0.3, US-8.3 and US-12.1**.
+**All seven have been run**, and three of them fall short of the letter of what they ask: C-8 and
+US-12.1 both say "browser", and no browser was driven; US-0.3 names a command that was not
+re-run. Each entry below states its own shortfall rather than leaving it to be inferred from a
+count here.
 
-**Three are outstanding, including the reviewer's own walk-through of the deployed product.** The
-deployed application runs whichever commit of `origin/main` was last deployed by
-`.github/workflows/deploy.yml`, which is not necessarily the code being read here; and none of the
-three has been run against a deployment at all. Nothing below should be read as evidence that the
-deployed application does what this document describes — only that the code in this repository
-does. They are written out with the exact procedure so that whoever merges runs them, rather than
-nobody discovering later that nobody did.
+**Four of them — C-8, C-10, US-0.3 and US-12.1 — were run against a deployment carrying this
+code**, which is what makes them evidence about the deployed application rather than about the
+repository. `fec86f1` was pushed to `main` on 2026-08-22 and deployed by
+`.github/workflows/deploy.yml` in run
+32566892328 —
+green in 3m26s through build, suite, `vercel deploy --prebuilt --prod` and `prisma migrate deploy`,
+aliased to `https://notebook-chat.example.com`. The other three were run earlier, against an
+earlier deployment or against the live APIs directly, and each says so.
+
+**No browser was driven, and that is what leaves C-8 and US-12.1 short.** They were run from a
+Node process over HTTP against the deployed URL: it signs in for a session cookie and then calls
+the routes the pages call, and for the upload it calls `@vercel/blob/client`'s own `upload()` —
+the function `app/notebooks/[notebookId]/addUploadedPdfSourceFromBrowser.ts` calls — rather than an
+imitation of the handshake. That covers every server boundary, the direct-to-store upload, and the
+status of the pages the deployment serves. What it does not cover is the rendered client: the
+citation panel opening, the upload progress bar, focus and keyboard order. **US-12.1 asks for a
+reviewer at a browser, and that reviewer has not yet walked it** — what is recorded below is that
+every server-side step of their path works against this deployment, not that anyone watched it
+happen on a screen.
 
 ### Run, with results
 
@@ -474,35 +489,186 @@ message. The smoke topic and both routes were removed once ingestion replaced th
 check established — that Vercel Queues delivers to a push consumer on this account — is what
 everything since rests on.
 
-**An observation towards C-10, from the same run as US-8.3.** The model call is the dominant term
-in a chat request. Against a one-document store with no conversation behind it, three calls took
-**5.9 s, 7.9 s and 15.3 s** — a spread of nearly 3× across three questions of the same shape.
+**The pipeline run itself, and the three checks that run nowhere else.** The run is the one
+recorded above; its suite step reports **991 passed (991)**, where the same suite run locally
+reports 988 passed and 3 skipped. The three extra are the `skipIf(!runningInPipeline)` cases in
+`tests/integration/clientSecrets.test.ts`, gated on `CI === 'true'` because each is about the
+artefact only the pipeline produces (C-4): that every browser-facing root — including the
+deployment output, which a local `next build` does not produce — was actually read rather than
+silently empty; that the environment `vercel pull` handed the build carried no production
+credential value at all, each arriving as the literal `[SENSITIVE]`; and that the one credential
+the pipeline does hold a real value for was among those the bundle was searched against. The
+search of the bundle for credential *values* is not gated and runs everywhere; what only this run
+can show is that there was nothing for the build to inline in the first place. Its last step,
+`prisma migrate deploy` against production, reported all seven migrations already applied and
+nothing pending — production's schema was already current, and the step is recorded as having run
+green rather than as having changed anything.
 
-That is an observation and not the measurement C-10 asks for, and it does not on its own show the
-60-second budget has room in it. It was taken from a local process, so it carries no cold start
-and no platform network hop; and every one of the three was a single turn, while the cost of a
-question grows with the conversation it sits at the end of, which is unbounded. The deployed
-measurement below has to include all of that, and the 15.3-second outlier is the reason it is
-worth taking seriously rather than treating as a formality.
+**C-8 — a 15 MB PDF uploads successfully.** Run 2026-08-22 against
+`https://notebook-chat.example.com`. The file is a 33-page logbook — 30 pages of text, then
+three pages of incompressible noise carrying it past 15 MB — of **16,242,570 bytes, 15.49 MB**,
+above the 15 MB the criterion asks for and below the application's own 20 MB ceiling.
 
-### Outstanding, and how to run them
+C-8 is about where the bytes went, so that was recorded rather than inferred: the fetch
+`@vercel/blob/client` issues was wrapped, and the whole `upload()` call — 9.9 s of it — made
+exactly two requests.
 
-Run these against the deployed application once it carries this code, and record the results
-here. Each names the criterion it discharges.
+```
+POST https://notebook-chat.example.com/api/sources/uploads/token
+                                                    request body        160 bytes
+PUT  https://vercel.com/api/blob/?pathname=sources%2F<source>.pdf
+                                                    request body 16,242,570 bytes
+```
 
-**C-8 — a 15 MB PDF uploads successfully.** Sign in at the deployed URL, create a notebook, and
-upload a PDF of at least 15 MB. It must reach `READY`. This cannot be stubbed: what is being
-tested is that the bytes bypassed the 4.5 MB function body cap, which is a platform property.
-Record the file size and the observed status.
+The one request that carried the file went to Vercel's Blob API and not to this application; the
+one request that did reach this application carried 160 bytes. That is the property C-8 names and
+the reason it is here rather than in the suite — 15.49 MB is more than three times the 4.5 MB
+function body cap, so an upload routed through a function could not have completed at all.
 
-**C-10 — chat latency against the deployed application.** In the same notebook, ask three
-questions and record the wall-clock time from send to answer, including one asked late in a
-conversation of a dozen turns. Compare against the 50/55/60-second deadlines. A number close to
-50 seconds means the answer-length ceiling is real and belongs in `README.md`'s limitations.
+Two things this does not show. `upload()` was called from Node, where the SDK sends the body with
+`fetch`; a browser has `XMLHttpRequest` and the SDK takes that path instead, to drive the progress
+callback the upload component passes. The destination is the same either way, which is what C-8
+turns on, but the browser's own transport was not exercised. And the URL the object reads back at,
+`https://<store>.private.blob.vercel-storage.com/sources/<source>.pdf`, is composed by the SDK
+from the store id and returned to whoever called `upload()` — so it does reach the client, and
+what C-14 forbids is narrower: no response *this application* sends carries it. The upload
+component discards it.
 
-**US-0.3 and US-12.1 — the seeded accounts, and tenant isolation end to end.** Run the seed by
-hand as `CLOUD_SETUP.md` step 6 describes, then sign in at the deployed URL as account A and
-complete the journey: create a notebook, add a PDF and a pasted source, wait for both to reach
-`READY`, ask a question, open a citation. Sign out, sign in as account B, and confirm A's
-notebooks are not listed and that opening A's notebook id directly answers `404` rather than
-`403`. Record both accounts' sign-in and the two negative results.
+Around those two requests sit the application's own calls, which carry no file bytes:
+
+```
+declare   POST /api/notebooks/<notebook>/sources/uploads    → 201
+notify    POST /api/sources/<source>/uploaded               → 202
+```
+
+The source was then polled at `GET /api/notebooks/<notebook>/sources` until it settled, and it
+settled at `READY`. The pasted-text source added alongside it reached `READY` in the same
+notebook. The upload was made twice — once instrumented as above, and once in the journey the
+checks below were run in, where the same file took 9.1 s and also reached `READY`.
+
+**C-10 — chat latency against the deployed application.** Run 2026-08-22 in a notebook holding
+that PDF and a pasted-text source, both `READY`. Twelve questions were asked in one conversation,
+then the conversation was cleared and a thirteenth asked, each timed from the request leaving to
+the response arriving — so every figure includes the platform hop, retrieval, generation and the
+write. All thirteen answered `200`.
+
+| # | prior turns | wall clock |
+| --- | --- | --- |
+| 1 | 0 | 8.2 s |
+| 2 | 2 | 6.4 s |
+| 3 | 4 | 6.2 s |
+| 4 | 6 | 6.3 s |
+| 5 | 8 | 6.2 s |
+| 6 | 10 | 6.2 s |
+| 7 | 12 | 6.1 s |
+| 8 | 14 | 6.2 s |
+| 9 | 16 | 6.3 s |
+| 10 | 18 | 5.8 s |
+| 11 | 20 | 5.8 s |
+| 12 | 22 | **10.8 s** |
+| control | 0, conversation cleared | 6.6 s |
+
+The *prior turns* column is the count each question was asked after, not a number read off the
+wire: the route answers with the new exchange alone, so what was checked instead is that the
+conversation really accumulated — all twelve questions were served back on the notebook page as
+stored turns before the conversation was cleared, so the twelfth was asked at the end of eleven
+recorded exchanges and none of them had been discarded.
+
+The control is what makes the comparison mean anything. Question 1 is the first call of the run
+and carries whatever cold start there is, so it is the wrong baseline; the control asks question
+1's exact question again at the end of the run, warm, with the conversation cleared and the same
+two sources indexed. **Twenty-two turns of context cost 4.3 seconds — 10.846 s against the control's
+6.573 s.** Some of that is the question rather than the context: the twelfth was also the broadest,
+asking for a summary across both sources, and it came back citing nine passages where every other
+question cited one.
+
+Either way there is room. The deadlines are a **50-second model deadline**, a **55-second client
+timeout** and a **60-second `maxDuration`**; the worst measured case is 10.8 s, **22% of the model
+deadline**. The ten questions between the cold first call and the twelfth sit in a band from 5.8 s
+to 6.4 s.
+
+This supersedes the local single-turn observation of 5.9 s / 7.9 s / 15.3 s that stood here
+before, which was taken from a local process against a one-document store and carried neither a
+cold start nor a platform hop. Its 15.3-second outlier was the reason C-10 was worth measuring
+properly; against the deployment, nothing approached it.
+
+**What this says about `README.md`'s *Known limitations*: nothing there about latency has to
+change.** That section records the three deadlines and treats the answer-length ceiling they imply
+as a boundary rather than a limit anyone meets. A worst case of 10.8 s, with twenty-two turns of
+context and a broad question together costing 4.3 s of it, does not make that ceiling real; had
+a measurement come back near 50 s, the section would have had to say so. It was edited in this
+change for a different reason — its paragraph on the checks CI does not cover pointed at a
+subsection of this document that no longer exists, and listed five such checks where there are
+seven.
+
+**US-0.3 — the seeded accounts sign in at the deployed URL.** Run 2026-08-22, against the
+deployment run 32566892328 had just published. Both accounts named by the `SEED_USER_*` variables
+were signed in at `https://notebook-chat.example.com`: `POST /api/auth/sign-in` answered
+`204` with a session cookie for each, and `POST /api/auth/sign-out` answered `204` for each, after
+which `/notebooks` answered `307 → /sign-in` on the spent cookie. Between the two, each account
+reached the signed-in application: account B fetched `/notebooks` and got `200` (the list is one
+of the negative results below), and account A's whole journey below was made on its session.
+Account A's own `GET /notebooks` was answered `200` in the separate instrumented upload run,
+which signed in the same way.
+
+*What was not done, and it is half of this criterion.* The seed script itself was **not re-run**
+against production in this pass. The accounts it creates were seeded by hand at setup time, as
+`CLOUD_SETUP.md` step 6 describes, and what is shown above is that they still authenticate against
+this deployment and against production as the pipeline left it — not that the by-hand seed command
+was executed again on 2026-08-22. Re-running it is idempotent for an unchanged password, so
+nothing is known to be wrong; but the criterion names the command as well as its effect, and only
+the effect is measured here.
+
+**US-12.1 — the journey, and the first account's notebooks out of the second's reach.** Run
+2026-08-22 against the deployed URL. Signed in as account A: a notebook was created, a
+pasted-text source and the 15.49 MB PDF added to it, and both reached `READY`; then thirteen
+questions were answered, every one of them carrying at least one citation. (The create and add
+answered `201` and `202`, which is what the instrumented run recorded for the same two calls; this
+journey recorded the source states rather than those two statuses.)
+
+The citations were checked against the document rather than taken on trust. The logbook carries
+five facts printed on pages known in advance, each was asked for, and each answer came back with
+the passage the model was shown:
+
+| fact printed on page | cited page | passage contains the supporting sentence |
+| --- | --- | --- |
+| 3 | 2 | yes |
+| 7 | 7 | yes |
+| 12 | 11 | yes |
+| 18 | 17 | yes |
+| 24 | 23 | yes |
+
+Every answer cited `marston-vale-logbook.pdf` — the right source of the two — and every passage,
+around 1,200 characters of it, contains the sentence its answer relies on. So the quotation is
+real, and the page is within one of where the claim is printed: four of the five read one page
+early and the fifth is exact. `README.md`'s *Known limitations* explains the off-by-one as the
+page number following the start of the retrieved chunk, and four of these five fit that; the
+fifth does not, because its passage also begins on the page before and the number came back
+exact. The rule is therefore a tendency rather than a mechanism this run confirmed. What the run
+does establish is the thing a reader needs: the source is right, the quotation is exact, and the
+page is never more than one out. The four questions the pasted-text source answers cited
+*Handover note, Marston Vale, 1994* with no page number at all, a PDF locator having nothing to
+say about pasted text.
+
+Then the negative results, signed in as account B:
+
+```
+GET    /notebooks                        → 200, and A's notebook id and title are both absent
+GET    /notebooks/<A's notebook id>      → 404      (not 403)
+GET    /api/notebooks/<A's id>/sources   → 404 {"message":"No such notebook."}
+POST   /api/notebooks/<A's id>/chat      → 404 {"message":"No such notebook."}
+DELETE /api/notebooks/<A's id>           → 404 {"message":"No such notebook."}
+```
+
+`404` rather than `403` throughout: whether the id names something is what holding it was meant to
+find out, so it is answered as nothing rather than as something withheld. A's notebook was still
+readable by A after B's `DELETE`, so the refusal was a refusal and not a silent partial deletion.
+
+*What was not done.* Everything above is the server's half of the journey. Nobody has yet opened
+the deployed URL in a browser and walked it — signed in on the page, watched the upload progress,
+clicked a citation and read the passage in the panel. US-12.1 is written for that reader, and it
+is the one check this record cannot stand in for.
+
+Both notebooks these checks were run in were deleted by their owner afterwards, each answering
+`204`; the journey's was read again after and answered `404`. The deployed application is left as
+a reviewer finds it.
