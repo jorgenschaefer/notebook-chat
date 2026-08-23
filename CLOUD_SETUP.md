@@ -1,12 +1,12 @@
 # Cloud setup
 
 Everything this project needs from a cloud provider, in the order it has to be done, with the
-value each step produces and where that value is entered. Nothing here is optional: the
-specification's first ticket deploys a near-empty application, so all of it is needed before
-there is any feature code to run.
+value each step produces and where that value is entered. Nothing here is optional: the pipeline
+deploys and migrates from the first commit onwards, so all of it has to be in place before there
+is any feature code to run.
 
-Read `docs/notebooklm-mvp.md` for why the architecture wants these services. This document is
-only concerned with getting the accounts, the keys, and the wiring in place.
+Read `ARCHITECTURE.md` for why the architecture wants these services. This document is only
+concerned with getting the accounts, the keys, and the wiring in place.
 
 ## What you are setting up
 

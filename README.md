@@ -5,9 +5,10 @@ get answers grounded in those sources, each carrying citations that point back a
 — for PDFs — the page the cited passage begins on. Answers arrive complete rather than streamed; the reasoning is under
 "Known limitations".
 
-See `docs/notebooklm-mvp.md` for the
-specification derived from it, `CLOUD_SETUP.md` for provisioning the cloud accounts this runs
-on, and `ARCHITECTURE.md` for the deployment topology, trust boundaries, and threat model.
+See `UBIQUITOUS_LANGUAGE.md` for the vocabulary the
+code is written in, `docs/adr/` for the decisions worth arguing with, `CLOUD_SETUP.md` for
+provisioning the cloud accounts this runs on, and `ARCHITECTURE.md` for the deployment topology,
+trust boundaries, and threat model.
 
 ## Scope
 
