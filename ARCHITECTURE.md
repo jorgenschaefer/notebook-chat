@@ -65,7 +65,8 @@ interval. Authenticated by the project's OIDC token; there is no credential to m
 **Gemini — `@google/genai`.** One File Search store per notebook, created lazily on the first
 source that needs one, and `models.generateContent` with the `fileSearch` tool bound to that one
 store. Retrieval happens inside Gemini; this application never holds a retrieved passage before
-generation.
+generation. Why one store per notebook rather than one store filtered by notebook, and what that
+costs, is recorded in `docs/adr/0001-one-file-search-store-per-notebook.md`.
 
 **The pipeline.** `.github/workflows/deploy.yml` on a push to `main`, in a fixed order: build,
 then migrate a Postgres service container standing beside the runner and run the suite against

@@ -3,6 +3,16 @@
  * with the file search tool bound to one store, and answers with the text that came back. What
  * to ask, and what the model is told about how to answer it, is composed in front of this file
  * and is tested there; what is here is the shape the SDK wants it in.
+ *
+ * Google's own client, deliberately, and not the Vercel AI SDK that the rest of a Next.js
+ * application would reach for. The AI SDK does reach file search and does honour the store
+ * binding, but a retrieved passage arrives from it carrying only a title, its text and the store
+ * it came from - the page number is dropped, and the raw response body is not exposed, so it
+ * cannot be recovered afterwards either. A page number is most of what a citation on a PDF is
+ * worth to a reader, and the identical question against the identical store returns one through
+ * this client. The suite would not catch the swap: everything below stubs the response shape it
+ * expects, so the stubs would move to the new shape along with the code, and the loss would show
+ * up only as citations that no longer say where to look.
  */
 import type { MessageAuthor } from '@/lib/notebooks/notebookStore'
 import { readAnswerGroundings, type AnswerGrounding } from './answerGroundings'
