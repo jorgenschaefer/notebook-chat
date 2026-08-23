@@ -108,7 +108,7 @@ Restore it, and confirm `npm run check` is green with the same number of tests i
 the duplicates removed.
 
 ## Record
-Commit `f619515`.
+Commit `b935f79`.
 
 **Decisions:**
 - Moved the `method: 'DELETE'` assertion to `askTheServerToRemove.test.ts:34` rather than

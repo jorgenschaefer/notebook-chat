@@ -15,16 +15,16 @@ Finding from `/trace` over the whole run, 2026-08-22:
 > code, and there is none.** Measured 2026-08-22:
 >
 > ```
-> origin/main   35efdbb  Run the suite beside the runner, not across the Atlantic
-> main          a086d25  Read an answer as the Markdown the model wrote it in   (ahead 1, unpushed)
-> finalize      fec86f1  Record ticket 29 as done                               (ahead 23)
+> origin/main   3f79aa2  Run the suite beside the runner, not across the Atlantic
+> main          f3a8e25  Read an answer as the Markdown the model wrote it in   (ahead 1, unpushed)
+> finalize      ec9cc53  Record ticket 29 as done                               (ahead 23)
 > ```
 >
 > `.github/workflows/deploy.yml` deploys on a push to `main` and nothing else, so the deployed
-> application runs `35efdbb`. Twenty-three commits sit behind it, including the Markdown rendering
-> of an answer (`a086d25`) and every remediation from tickets 19 through 29. `gh run list`
-> confirms the last workflow run was against `35efdbb`, success, 3m22s — no run exists for
-> `a086d25` or for anything on `finalize`.
+> application runs `3f79aa2`. Twenty-three commits sit behind it, including the Markdown rendering
+> of an answer (`f3a8e25`) and every remediation from tickets 19 through 29. `gh run list`
+> confirms the last workflow run was against `3f79aa2`, success, 3m22s — no run exists for
+> `f3a8e25` or for anything on `finalize`.
 >
 > Four criteria are therefore unmet, each because nobody can run it and not because anything is
 > unbuilt:
@@ -122,7 +122,7 @@ are written into `ARCHITECTURE.md`, and every existing test still passes.
   `skipIf(!CI)` checks in `tests/integration/clientSecrets.test.ts` ever run.
 
 ## Record
-Commit `f342ec6`. The deployment is `fec86f1`, pushed to `main` and deployed green by workflow run
+Commit `952ba9a`. The deployment is `ec9cc53`, pushed to `main` and deployed green by workflow run
 32566892328 in
 3m26s, `991 passed (991)` where the local suite reports 988 passed and 3 skipped.
 

@@ -9,7 +9,7 @@ spec_hash: 6ff7fff9bec6
 # The address of a notebook's own page is written out wherever it is needed, and one of those places now reads it
 
 ## Satisfies
-Finding from `/critique` over `befcf4c..HEAD`, 2026-08-22:
+Finding from `/critique` over `f7e56bc..HEAD`, 2026-08-22:
 
 > **Should-fix — `app/notebooks/deleteNotebookMenu.tsx:32`: the URL of a notebook's own page now
 > has a reader as well as writers, and nothing keeps them in step.**

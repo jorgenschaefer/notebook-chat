@@ -93,7 +93,7 @@ assert on the removed vocabulary have been moved to the vocabulary that replaces
   permit.
 
 ## Record
-Commit `9d925b0`.
+Commit `33ad7a1`.
 
 ### Decisions
 - `deleteSourceFromBrowser.ts:16`, `deleteNotebookFromBrowser.ts:16` — both functions keep

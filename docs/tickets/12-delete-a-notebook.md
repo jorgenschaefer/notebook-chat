@@ -37,7 +37,7 @@ spec_hash: 6ff7fff9bec6
 - A notebook that never got a store - `fileSearchStoreName` still null, US-3.3 - must delete cleanly. That is the common case for an empty notebook and the easiest one to crash on.
 
 ## Record
-**Commit:** e0e0a37
+**Commit:** aa6c254
 
 **Decisions:**
 - The stored files go before the search index, which reverses ticket 11's store-then-Blob ordering for the aggregate. Deleting a store cannot be asked for twice, so a store removed before a file that then refused to go would leave the notebook naming an index that is gone and every retry failing on its first step - `lib/notebooks/deleteNotebook.ts:62`.

@@ -119,7 +119,7 @@ for a reason the code shows, say so in `Record` and fall back to driving a `503`
 through `fetch` - the coverage is what matters and the shape is the preference.
 
 ## Record
-Commit `fdef51d`.
+Commit `5b2e91a`.
 
 **Decisions:**
 - Kept the `comes back as deleted` case in both suites

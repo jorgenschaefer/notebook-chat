@@ -33,7 +33,7 @@ spec_hash: 6ff7fff9bec6
 - US-12.1 is a manual walk-through of the deployed application as both seeded accounts, not an automated test. The automated half of the tenancy claim is ticket 04's cross-tenant test.
 
 ## Record
-**Commit:** `a10bd87`
+**Commit:** `c43e9da`
 
 **This ticket shipped without a quality review.** Only the code review was run, once, at the
 operator's instruction as a deliberate trade against a deadline - so nothing independently

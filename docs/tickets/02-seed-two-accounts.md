@@ -35,7 +35,7 @@ spec_hash: 6ff7fff9bec6
 - US-1.4 is a property, not an action: pin it by asserting the stored value is an argon2id digest and that no column holds the plaintext, rather than by trying to prove a negative over the whole schema.
 
 ## Record
-**Commit:** `8f2667f`.
+**Commit:** `65ebaea`.
 
 **Decisions**
 - The seed script needs `tsx`, added as a devDependency, and `CLOUD_SETUP.md`'s documented

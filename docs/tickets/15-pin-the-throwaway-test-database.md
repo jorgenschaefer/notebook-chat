@@ -88,7 +88,7 @@ Contract: the finding is resolved and every existing test still passes.
   rather than a string being present somewhere in it.
 
 ## Record
-**Commit:** 70b669f
+**Commit:** 9315a07
 **Decisions:**
 - The ticket says to locate the throwaway-database step by the `id` the suite refers to, which
   binds the two but does not say what makes that step a *database*. Chose the action it runs,

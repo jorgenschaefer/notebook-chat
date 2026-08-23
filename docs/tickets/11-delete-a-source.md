@@ -42,7 +42,7 @@ spec_hash: 6ff7fff9bec6
 - US-10.3's ordering is the point - assert the row survives when store removal fails. A test that only checks the error surfaces would pass on an implementation that deleted the row first.
 
 ## Record
-**Commit:** 2b3b12c
+**Commit:** ac16789
 
 **Decisions:**
 - Deletion never reads `geminiDocumentName`; it removes by the display name the document was uploaded under, which is the source's own id. Rejected branching on the column, because null does not mean nothing is indexed and two paths would be two things to keep right - `lib/sources/deleteSourceFromNotebook.ts:57`.

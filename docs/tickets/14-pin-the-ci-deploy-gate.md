@@ -79,7 +79,7 @@ Contract: the finding is resolved and every existing test still passes.
   than a string being present somewhere in it.
 
 ## Record
-**Commit:** aeb47b0
+**Commit:** dbe9c90
 
 **Decisions:**
 - Added `yaml@^2.9.0` as a devDependency rather than importing the `js-yaml` that ESLint already

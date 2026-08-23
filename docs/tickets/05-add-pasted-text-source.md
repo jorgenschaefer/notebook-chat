@@ -56,7 +56,7 @@ spec_hash: 6ff7fff9bec6
 - **US-5.6 is ticket 07's criterion, not this one's, even though this ticket builds most of the machinery it describes** - the store claim, the `displayName` rule, the polling, and the `STATE_ACTIVE` transition are all shared with the PDF path. Pin them here through US-6.1 and US-5.7 for the text path. Ticket 07 pins US-5.6 end to end for the PDF path; do not pre-empt it, and do not leave the shared code untested here on the assumption that it will.
 
 ## Record
-**Commit:** 322630b
+**Commit:** c33f51c
 
 **Decisions:**
 - The add-source dialog is the native `<dialog>` opened with `showModal()`, which brings the focus trap, the backdrop and Escape the spec's accessibility rule asks for without a dependency. The spec's Design section names shadcn/ui primitives, but no ticket has installed any and tickets 03 and 04 hand-rolled every control, so the established idiom won - `app/notebooks/[notebookId]/addSourceDialog.tsx:38`.

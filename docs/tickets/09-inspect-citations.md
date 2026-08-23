@@ -48,7 +48,7 @@ spec_hash: 6ff7fff9bec6
 - US-9.4's test deletes the source row directly and asserts the citation survives with its text intact. Write it in the same change as the migration, so a `Cascade` relation fails immediately rather than at ticket 11.
 
 ## Record
-**Commit:** 2723f10
+**Commit:** 3e8551f
 **Decisions:**
 - The answer is trimmed at its end only, never at its front: a leading space taken off would move every persisted byte offset with it - `lib/gemini/groundedAnswer.ts:88`.
 - A grounding whose segment carries no `endIndex` is dropped. The spec fixes an absent `startIndex` at zero and says nothing about an absent end, and an end is where a marker goes - a stretch without one names no place at all - `lib/gemini/answerGroundings.ts:50`.

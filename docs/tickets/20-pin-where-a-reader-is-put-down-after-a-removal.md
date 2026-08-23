@@ -31,7 +31,7 @@ Finding from `/critique`, 2026-08-21:
 > alternative it was chosen over: doing it regardless "would move focus onto the list while a
 > dialog the reader opened afterwards was in front of them."
 >
-> Measured 2026-08-21 on `notebooklm-mvp` at `24f0d60`: moving the call above the early return,
+> Measured 2026-08-21 on `notebooklm-mvp` at `e147bf1`: moving the call above the early return,
 > so it fires for a walked-away removal too, leaves the whole unit layer green — 70 files, 636
 > tests, 0 failures. Every other branch of the new hook was checked the same way and every one of
 > them is caught: dropping `setRefusal(null)`, dropping the counter bump in `stopConfirming`,
@@ -79,7 +79,7 @@ Contract: the finding is resolved and every existing test still passes.
   goes green.
 
 ## Record
-Built in `d3a1f27`.
+Built in `76651ad`.
 
 ### Decisions
 - `useConfirmedRemoval.test.ts:96` — the ticket names one test, for the walked-away half. Chose to

@@ -430,8 +430,11 @@ count here.
 
 **Four of them — C-8, C-10, US-0.3 and US-12.1 — were run against a deployment carrying this
 code**, which is what makes them evidence about the deployed application rather than about the
-repository. `fec86f1` was pushed to `main` on 2026-08-22 and deployed by
-`.github/workflows/deploy.yml` in run
+repository. The commit deployed on 2026-08-22 sat where `ec9cc53` now sits: the history was
+rewritten on 2026-08-23 to remove the source-text checks, and the commit that was deployed - along
+with the two either side of it - held nothing but those checks and did not survive the rewrite. No
+application code differs; every hash recorded above was reassigned by the same rewrite. It was
+deployed by `.github/workflows/deploy.yml` in run
 32566892328 —
 green in 3m26s through build, suite, `vercel deploy --prebuilt --prod` and `prisma migrate deploy`,
 aliased to `https://notebook-chat.example.com`. The other three were run earlier, against an

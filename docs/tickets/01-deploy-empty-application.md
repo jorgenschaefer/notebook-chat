@@ -44,7 +44,7 @@ spec_hash: 2925f3917363
 - C-4's grep runs over the production build output the workflow already produced, not the dev server and not a build the test triggers itself.
 
 ## Record
-**Commit:** `861802e`, with `1f4766a` pinning the framework preset the deploy turned out to need.
+**Commit:** `afd1095`, with `774552a` pinning the framework preset the deploy turned out to need.
 
 **US-0.1 — a failing test blocks the deploy.** Demonstrated by the runs that failed: on each of
 them `Deploy the bundle the suite ran against` is reported skipped, never attempted. The green run

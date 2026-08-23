@@ -32,7 +32,7 @@ spec_hash: 6ff7fff9bec6
 - US-7.4 is a rendering claim, not a queue claim: assert that a source left `INDEXING` by a failed non-final delivery renders as in progress. The queue behaviour behind it is ticket 05's to pin.
 
 ## Record
-**Commit:** e4582f1
+**Commit:** f6c1378
 
 **Decisions:**
 - The list read answers `null` for a notebook that is not the reader's rather than an empty list, read through the notebook in one query; rejected asking twice (notebook, then sources), which is a second round trip on a route polled every two seconds - `lib/notebooks/notebookStore.ts:180`.

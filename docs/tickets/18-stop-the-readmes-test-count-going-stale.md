@@ -19,7 +19,7 @@ Finding from `/critique`, 2026-08-21:
 > ```
 >
 > Run as written, that command reports **623**. Measured 2026-08-21 on `notebooklm-mvp` at
-> `01e96f3`: 68 files, 623 tests, all passing.
+> `8e782f2`: 68 files, 623 tests, all passing.
 >
 > The number has drifted more than once and in more than one document.
 > `docs/tickets/15-pin-the-throwaway-test-database.md:22` records 619 from its own run;
@@ -66,12 +66,12 @@ Contract: the finding is resolved and every existing test still passes.
   the run contradicts.
 
 ## Record
-**Commit:** 1262c4f
+**Commit:** fb1a3e8
 
 **Decisions:**
 - Dropped the count rather than correcting it — `README.md:73`. The finding offered three
   remedies and left the choice open. Correcting it was rejected on evidence from the finding's
-  own lifetime: it measured 623 at `01e96f3` on 2026-08-21, and three commits later the same
+  own lifetime: it measured 623 at `8e782f2` on 2026-08-21, and three commits later the same
   command reports 636, so "623 tests" would have shipped wrong by 13 the day it was written.
   Pinning it to the suite is out of scope by the ticket. What survives — "the unit layer, no
   database touched" — is the part the `DATABASE_URL='postgresql://unused'` flag exists to

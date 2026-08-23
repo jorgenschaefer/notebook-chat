@@ -76,7 +76,7 @@ Contract: each of the four changes above fails the suite, and every existing tes
 
 ## Out of scope
 - **The CI database being a `postgres:18` service container rather than an ephemeral Neon branch.**
-  US-0.1 and `docs/notebooklm-mvp.md:211` still say Neon; commit `35efdbb` replaced it for a
+  US-0.1 and `docs/notebooklm-mvp.md:211` still say Neon; commit `3f79aa2` replaced it for a
   measured 937 s → 25 s and recorded the cost at `ARCHITECTURE.md:354`. Spec and code disagree and
   **a human has to settle which moves** - it is on the handover list, not in this ticket. Do not
   restore the Neon branch and do not amend the spec here.

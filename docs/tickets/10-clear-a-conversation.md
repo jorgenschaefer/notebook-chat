@@ -32,7 +32,7 @@ spec_hash: 6ff7fff9bec6
 - Assert the sources survive. The criterion says so explicitly because a cascade written from the notebook down is the obvious way to get this wrong.
 
 ## Record
-Commit `aef9ec4`.
+Commit `fcafdc3`.
 
 ### Decisions
 - Put the clearing on its own `DELETE /api/notebooks/[notebookId]/conversation` rather than adding `DELETE` to the existing `chat` route: what is being removed is the conversation, while the chat route carries a 60-second `maxDuration` and the per-hour question limit, neither of which clearing shares. Rejected `POST .../chat/clear`, since the resource is already addressable and the cross-site check covers every mutating method alike.

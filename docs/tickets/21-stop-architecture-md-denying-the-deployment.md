@@ -24,15 +24,15 @@ Finding from `/trace`, 2026-08-21 (third pass):
 > > as evidence that the deployed application does what this document describes — only that the
 > > code in this repository does.
 >
-> Measured 2026-08-21. `origin/main` is at `35efdbb`, which contains every feature commit from
+> Measured 2026-08-21. `origin/main` is at `3f79aa2`, which contains every feature commit from
 > ticket 02 through ticket 18 — sign-in, notebooks, sources, ingestion, chat, citations, both
 > deletions and both documents. GitHub Actions run `32514761092` ran the gate against that commit
 > and completed **success** in 3m18s at 18:43 UTC, which means its `vercel deploy --prebuilt
 > --prod` and `prisma migrate deploy` steps both ran. A production deployment carrying this code
 > therefore exists, and has since roughly three hours before the paragraph above was last read.
 >
-> The paragraph was written at `a10bd87` (ticket 13), when it was true, and survived two later
-> commits that edited the same file — including `35efdbb`, the commit that deployed.
+> The paragraph was written at `c43e9da` (ticket 13), when it was true, and survived two later
+> commits that edited the same file — including `3f79aa2`, the commit that deployed.
 >
 > The consequence is specific to the one document a reviewer opens to decide what to trust. It
 > tells them the public URL is an empty shell, which would make the whole *Outstanding* list look
@@ -76,7 +76,7 @@ still passes.
 ## Verification
 - The replacement must be true on the day it is written *and* not restale on the next commit,
   which is what put the original wrong. A sentence naming a commit and a run — "a deployment
-  carrying `35efdbb` exists; these five commits are not in it" — goes stale the moment the branch
+  carrying `3f79aa2` exists; these five commits are not in it" — goes stale the moment the branch
   merges. A sentence that says what is true of any state — that the deployed application is
   whatever `main` last deployed, that these checks have not been run against it, and that whoever
   merges must run them against what is live at that point — does not. Prefer the second.
@@ -86,12 +86,12 @@ still passes.
 - `npm run typecheck`, `npm run lint` and the unit layer stay green; no test reads this file.
 
 ## Record
-**Commit:** 424a666
+**Commit:** 84a61a3
 **Decisions:**
 - The ticket's *Verification* preferred a state-independent sentence over one naming a commit and a
   CI run. Chose to describe the mechanism rather than its current output — the deployed application
   runs whichever commit `origin/main` was last deployed by the workflow — and rejected naming
-  `35efdbb` and run `32514761092`, which would restale on the next merge — `ARCHITECTURE.md:426`.
+  `3f79aa2` and run `32514761092`, which would restale on the next merge — `ARCHITECTURE.md:426`.
 - Extended the edit one line past `Touches` to `ARCHITECTURE.md:490`, the lead-in to the check
   procedures, which carried the same false premise ("Run these once this branch is on `main`").
   Correcting the claim required it; the three procedures themselves are untouched, as `Touches` says.

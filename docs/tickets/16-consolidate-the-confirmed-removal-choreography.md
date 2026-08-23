@@ -73,7 +73,7 @@ Contract: the finding is resolved and every existing test still passes.
   already pins.
 
 ## Record
-**Commit:** bada00e
+**Commit:** ea294a4
 
 **Shipped without a quality review.** Only the code review was run, once, by deliberate
 instruction against a deadline. Nothing checked that the right thing was built other than the

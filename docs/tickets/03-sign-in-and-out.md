@@ -49,7 +49,7 @@ spec_hash: 6ff7fff9bec6
 - US-0.3 is discharged manually against the deployed URL and recorded; the automated part is that the seed script produces accounts that this ticket's sign-in accepts.
 
 ## Record
-**Commit:** `0f6f46c`.
+**Commit:** `dbf36f3`.
 
 **US-0.3's manual half is not discharged.** The automated half is: the seed script runs as a
 child process in `tests/integration/signInAndOut.test.ts` and both accounts it creates are then

@@ -40,7 +40,7 @@ spec_hash: 6ff7fff9bec6
 - C-1's `404`-never-`403` distinction is the point of the test, so assert the status code specifically. A test that only asserts "not 200" passes on a `403` and misses the disclosure.
 
 ## Record
-**Commit:** 776288f
+**Commit:** e62343e
 **Decisions:**
 - Creation is a route handler the browser posts to rather than a Server Action. Rejected the Server Action, which the conventions otherwise prefer in Next.js, because C-1 and C-3 are both verified by tests that enumerate `app/api/**/route.ts`, and a Server Action sits outside that enumeration - `app/api/notebooks/route.ts:6`.
 - No server business-logic module between the route and the store: the domain rule lives in `readNotebookTitle` and what remains is one owner-scoped write, so a wrapper would relay its argument and re-wrap its outcome. Rejected as a seam that spares the caller nothing - `app/api/notebooks/route.ts:22`.

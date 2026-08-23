@@ -53,7 +53,7 @@ spec_hash: 6ff7fff9bec6
 - **C-9 has two halves and both are testable here.** Assert the untrusted-data clause is present, *and* assert that the composed request carries no source content - no `textBody`, no citation text from an earlier turn. The second is the half that can regress: `textBody` is on the row and within easy reach of a later change that means well.
 
 ## Record
-**Commit:** e7b63de
+**Commit:** 9cc2392
 
 **Decisions:**
 - A question is capped at 2,000 characters and refused when it carries a NUL byte; the spec set no bound and the ceiling is invented here - long enough for a question quoting the passage it is about, short enough that the question is never why a conversation stops fitting in one call - `lib/chat/askedQuestion.ts:7`.

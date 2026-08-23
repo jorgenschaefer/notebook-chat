@@ -52,7 +52,7 @@ spec_hash: 6ff7fff9bec6
 - **US-5.3 is pinned at the create-source route, not the token route.** `onBeforeGenerateToken` receives only the pathname, the client payload and the multipart flag - it never sees a declared size or content type, so C-7's "before an upload token is minted" check lives one step earlier, where the declaration arrives. A client-side check the server does not repeat is not a check; assert the refusal server-side and assert that no `Source` row was created. Assert the token configuration separately, since Blob enforcing the 20 MB ceiling is a second line that does not replace the first.
 
 ## Record
-**Commit:** 35a49fc
+**Commit:** 3193ed7
 
 **Decisions:**
 - `@vercel/blob@2.8.0` types `onUploadCompleted` as optional and registers no callback URL without it, so it is omitted rather than supplied as the no-op the ticket prescribed. The ticket's premise - that `handleUpload` requires it - is stale for this version, and omitting it means Vercel never posts the unauthenticated webhook at all rather than posting one this application refuses - `lib/blob/uploadedPdfStore.ts:36`.

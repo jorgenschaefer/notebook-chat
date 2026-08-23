@@ -69,7 +69,7 @@ Contract: the finding is resolved and every existing test still passes.
   refusal that carries a message and one that does not.
 
 ## Record
-**Commit:** eac3a04
+**Commit:** 85d71ff
 
 **Decisions:**
 - The extraction is two functions, not one: `readAnswerBody` opens the envelope and
