@@ -230,12 +230,13 @@ anyone remembering to extend the test. Pages redirect to sign-in rather than ans
 The session itself: argon2id password hashes, an opaque 256-bit token stored only as its SHA-256
 hash, an `HttpOnly` `Secure` `SameSite=Lax` cookie, absolute 7-day expiry not extended by use,
 and sign-out that deletes the row so a replayed token is dead everywhere. There is no sign-up
-route anywhere in the import graph reachable from `app/`.
+route: accounts exist only because `prisma/seed.ts` created them, which is a property of what the
+application does not contain rather than one a test asserts.
 
-**3. One tenant → another.** `lib/notebooks/notebookStore.ts` is the only module that reads or
-writes a notebook or anything a notebook owns, and every function in it takes the owner's id and
-filters by it. A record belonging to someone else is returned as nothing at all, so the route
-answers `404` rather than `403` and holding an id discloses nothing.
+**3. One tenant → another.** `lib/notebooks/notebookStore.ts` is by convention the only module
+that reads or writes a notebook or anything a notebook owns, and every function in it takes the
+owner's id and filters by it. A record belonging to someone else is returned as nothing at all,
+so the route answers `404` rather than `403` and holding an id discloses nothing.
 `tests/integration/crossTenantAccess.test.ts` drives every notebook-scoped route as a second
 account and asserts it. The queue message carries the owner id for the same reason: the consumer
 reads the source the way every other reader does, rather than being the one place that reads by
@@ -265,7 +266,8 @@ is destroyed when the job ends.
 `tests/integration/clientSecrets.test.ts` greps the built client bundle for each credential by
 name — bar the two the Blob SDK ships the *name* of on a branch a client upload never takes,
 which are checked by the shape of their value instead — and, for the ones the pipeline holds, by
-value. It also asserts that no `NEXT_PUBLIC_` variable exists at all.
+value. It also drives every route with a planted value in place of each credential and asserts
+that no answer carries one back.
 
 ## Threat model
 
@@ -490,8 +492,8 @@ check established — that Vercel Queues delivers to a push consumer on this acc
 everything since rests on.
 
 **The pipeline run itself, and the three checks that run nowhere else.** The run is the one
-recorded above; its suite step reports **991 passed (991)**, where the same suite run locally
-reports 988 passed and 3 skipped. The three extra are the `skipIf(!runningInPipeline)` cases in
+recorded above; its suite step reported **991 passed (991)**, where the same suite run locally
+reported 988 passed and 3 skipped. The three extra are the `skipIf(!runningInPipeline)` cases in
 `tests/integration/clientSecrets.test.ts`, gated on `CI === 'true'` because each is about the
 artefact only the pipeline produces (C-4): that every browser-facing root — including the
 deployment output, which a local `next build` does not produce — was actually read rather than

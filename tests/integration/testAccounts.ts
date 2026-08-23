@@ -12,9 +12,12 @@ import { getUserByEmail } from '@/lib/users/userStore'
 /** The password every test account holds, which no test has any reason to vary. */
 export const TEST_ACCOUNT_PASSWORD = 'the password the account has'
 
+/** The address an account of this name goes by, which is half of what signing in as it takes. */
+export const emailOfTestAccount = (name: string, testDomain: string) => `${name}${testDomain}`
+
 /** An account at `<name><testDomain>`, and the id of the user it belongs to. */
 export async function createTestAccount(name: string, testDomain: string): Promise<string> {
-  const email = `${name}${testDomain}`
+  const email = emailOfTestAccount(name, testDomain)
   await createUser(email, await hashPassword(TEST_ACCOUNT_PASSWORD))
   const account = await getUserByEmail(email)
 

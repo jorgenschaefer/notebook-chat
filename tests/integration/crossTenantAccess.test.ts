@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NotebookPage from '@/app/notebooks/[notebookId]/page'
@@ -10,195 +9,56 @@ import {
   getNotebooksOwnedBy,
   type Notebook,
 } from '@/lib/notebooks/notebookStore'
-import { blobPathnameForSource } from '@/lib/sources/uploadedPdfSource'
-import { filesUnder, isGenerated, isTest } from './projectFiles'
+import { importModuleOnDisk } from './projectFiles'
 import {
   allRouteHandlers,
-  importRouteHandlers,
   methodsAnsweredOnDisk,
   queueConsumers,
+  type RouteHandlers,
 } from './routeHandlers'
-import { createTestAccount, removeTestAccounts } from './testAccounts'
+import {
+  HOW_EVERY_ROUTE_IS_DRIVEN,
+  type DrivenRoute,
+  type TheCallerOfARoute,
+  type TheRecordsARouteAddresses,
+} from './routeRequests'
+import {
+  createTestAccount,
+  emailOfTestAccount,
+  removeTestAccounts,
+  TEST_ACCOUNT_PASSWORD,
+} from './testAccounts'
 
 /**
- * The records one user owns, which another user is driven at every route against. A message
- * needs none, and neither does a citation: both are reached through the notebook that holds
- * them, so a notebook id is the whole of what addresses one.
- *
- * There are two sources because the routes divide on what a source is made of - one is a PDF
- * waiting for its file, the other a pasted body - and a route driven against the wrong kind
- * would answer `404` for the kind rather than for the owner, proving nothing about either.
- */
-interface RecordsOfAnotherUser {
-  notebookId: string
-  sourceId: string
-  textSourceId: string
-}
-
-/**
- * Every route that addresses a record somebody owns, with what it takes to call it.
+ * Every route that addresses a record somebody owns, taken from the one table that says how each
+ * route the application has is driven.
  *
  * The test below drives each entry as one user against another user's ids and requires a `404`.
- * A route handler on disk that is in neither this registry nor one of the two sets below fails
- * the test, so a route that reads an owned record cannot arrive without saying how to reach it.
+ * A route handler on disk that is in neither this list nor one of the two below fails the test,
+ * so a route that reads an owned record cannot arrive without saying how to reach it.
  */
-const OWNED_ROUTES: OwnedRoute[] = [
-  {
-    path: 'app/api/notebooks/[notebookId]/sources/route.ts',
-    method: 'GET',
-    requestAgainst: ({ notebookId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}/sources`),
-    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
-  },
-  {
-    path: 'app/api/notebooks/[notebookId]/sources/route.ts',
-    method: 'POST',
-    requestAgainst: ({ notebookId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}/sources`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title: 'a source of mine', body: 'in a notebook of theirs' }),
-      }),
-    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
-  },
-  {
-    path: 'app/api/notebooks/[notebookId]/route.ts',
-    method: 'DELETE',
-    requestAgainst: ({ notebookId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}`, {
-        method: 'DELETE',
-      }),
-    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
-  },
-  {
-    path: 'app/api/notebooks/[notebookId]/chat/route.ts',
-    method: 'POST',
-    requestAgainst: ({ notebookId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/notebooks/${notebookId}/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question: 'What is in their notebook?' }),
-      }),
-    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
-  },
-  {
-    path: 'app/api/notebooks/[notebookId]/conversation/route.ts',
-    method: 'DELETE',
-    requestAgainst: ({ notebookId }, session) =>
-      requestCarrying(
-        session,
-        `https://notebooklm.example/api/notebooks/${notebookId}/conversation`,
-        { method: 'DELETE' },
-      ),
-    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
-  },
-  {
-    path: 'app/api/notebooks/[notebookId]/sources/uploads/route.ts',
-    method: 'POST',
-    requestAgainst: ({ notebookId }, session) =>
-      requestCarrying(
-        session,
-        `https://notebooklm.example/api/notebooks/${notebookId}/sources/uploads`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            filename: 'mine.pdf',
-            sizeInBytes: 4096,
-            contentType: 'application/pdf',
-          }),
-        },
-      ),
-    routeParametersFrom: ({ notebookId }) => ({ notebookId }),
-  },
-  {
-    // Addressed by a source id in the request body rather than in the path: the store hands the
-    // route a pathname the browser chose, and the source it names is somebody's all the same.
-    path: 'app/api/sources/uploads/token/route.ts',
-    method: 'POST',
-    requestAgainst: ({ sourceId }, session) =>
-      requestCarrying(session, 'https://notebooklm.example/api/sources/uploads/token', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          type: 'blob.generate-client-token',
-          payload: {
-            pathname: blobPathnameForSource(sourceId),
-            clientPayload: sourceId,
-            multipart: false,
-          },
-        }),
-      }),
-  },
-  {
-    path: 'app/api/sources/[sourceId]/text/route.ts',
-    method: 'GET',
-    requestAgainst: ({ textSourceId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/sources/${textSourceId}/text`),
-    routeParametersFrom: ({ textSourceId }) => ({ sourceId: textSourceId }),
-  },
-  {
-    path: 'app/api/sources/[sourceId]/route.ts',
-    method: 'DELETE',
-    requestAgainst: ({ sourceId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/sources/${sourceId}`, {
-        method: 'DELETE',
-      }),
-    routeParametersFrom: ({ sourceId }) => ({ sourceId }),
-  },
-  {
-    path: 'app/api/sources/[sourceId]/uploaded/route.ts',
-    method: 'POST',
-    requestAgainst: ({ sourceId }, session) =>
-      requestCarrying(session, `https://notebooklm.example/api/sources/${sourceId}/uploaded`, {
-        method: 'POST',
-      }),
-    routeParametersFrom: ({ sourceId }) => ({ sourceId }),
-  },
-]
-
-interface OwnedRoute {
-  path: string
-  method: string
-  requestAgainst(records: RecordsOfAnotherUser, session: string): NextRequest
-  /** The dynamic segments of the path, which the framework hands the handler separately. */
-  routeParametersFrom?(records: RecordsOfAnotherUser): Record<string, string>
-}
+const OWNED_ROUTES = HOW_EVERY_ROUTE_IS_DRIVEN.filter(
+  (route) => route.addresses === 'a record its caller owns',
+)
 
 /**
  * Authenticated routes that address no record: they answer about the caller's own data or
  * create some, so there is no id of another user's to drive them against. They are called as one
  * user instead, and what comes back may name nothing of the other user's.
  */
-const COLLECTION_ROUTES: CollectionRoute[] = [
-  {
-    path: 'app/api/notebooks/route.ts',
-    method: 'POST',
-    requestAs: (session) =>
-      requestCarrying(session, 'https://notebooklm.example/api/notebooks', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title: 'a notebook of my own' }),
-      }),
-  },
-]
-
-interface CollectionRoute {
-  path: string
-  method: string
-  requestAs(session: string): NextRequest
-}
+const COLLECTION_ROUTES = HOW_EVERY_ROUTE_IS_DRIVEN.filter(
+  (route) => route.addresses === 'nothing but its caller',
+)
 
 /**
  * Routes that are not owner-scoped at all, and the reason each one is not. This mirrors the
  * table of routes that answer without a session, because a route with no owner to scope to is
  * the same route that has no session to scope by.
  */
-const ROUTES_THAT_OWN_NOTHING = [
+const ROUTES_THAT_OWN_NOTHING = HOW_EVERY_ROUTE_IS_DRIVEN.filter(
   // Sign-in and sign-out act on a session rather than on anything a user owns.
-  'app/api/auth/sign-in/route.ts',
-  'app/api/auth/sign-out/route.ts',
-]
+  (route) => route.addresses === 'a session rather than a record',
+).map((route) => route.path)
 
 /** A domain of this file's own: the integration suite runs its files against one database. */
 const testDomain = '@cross-tenant-test.invalid'
@@ -216,18 +76,6 @@ vi.mock('@/lib/auth/currentUser', async (importOriginal) => ({
 
 const getCurrentUserIdStub = vi.mocked(getCurrentUserId)
 
-type RequestDetails = NonNullable<ConstructorParameters<typeof NextRequest>[1]>
-
-/** A request as the browser would send it: whatever the route needs, plus the session cookie. */
-function requestCarrying(session: string, url: string, init: RequestDetails = {}): NextRequest {
-  const headers = new Headers(init.headers)
-  headers.set('cookie', `session=${encodeURIComponent(session)}`)
-
-  return new NextRequest(url, { ...init, headers })
-}
-
-type RouteHandlers = Record<string, unknown>
-
 /**
  * What is wrong with how a route answered a user reaching for a record that is not theirs, empty
  * when it answered as it should.
@@ -238,9 +86,9 @@ type RouteHandlers = Record<string, unknown>
  */
 async function complaintsAboutReachingAnotherUsersRecord(
   handlers: RouteHandlers,
-  route: OwnedRoute,
-  records: RecordsOfAnotherUser,
-  session: string,
+  route: DrivenRoute,
+  records: TheRecordsARouteAddresses,
+  caller: TheCallerOfARoute,
 ): Promise<string[]> {
   const handle = handlers[route.method]
 
@@ -248,7 +96,7 @@ async function complaintsAboutReachingAnotherUsersRecord(
     return [`${route.method} ${route.path} is registered but the route exports no such method`]
   }
 
-  const response: Response = await handle(route.requestAgainst(records, session), {
+  const response: Response = await handle(route.requestBy(caller, records), {
     params: Promise.resolve(route.routeParametersFrom?.(records) ?? {}),
   })
 
@@ -257,9 +105,13 @@ async function complaintsAboutReachingAnotherUsersRecord(
     : [`${route.method} ${route.path} answered ${response.status} rather than 404`]
 }
 
-let signedIn = { id: '', session: '' }
+let signedIn = { id: '', caller: { session: '', email: '', password: '' } }
 let anotherUser = { id: '', notebook: {} as Notebook }
-let anotherUsersRecords: RecordsOfAnotherUser = { notebookId: '', sourceId: '', textSourceId: '' }
+let anotherUsersRecords: TheRecordsARouteAddresses = {
+  notebookId: '',
+  sourceId: '',
+  textSourceId: '',
+}
 
 const accountFor = (name: string) => createTestAccount(name, testDomain)
 const removeTestData = () => removeTestAccounts(testDomain)
@@ -267,7 +119,14 @@ const removeTestData = () => removeTestAccounts(testDomain)
 beforeEach(async () => {
   await removeTestData()
   const id = await accountFor('one-user')
-  signedIn = { id, session: await issueSession(id) }
+  signedIn = {
+    id,
+    caller: {
+      session: await issueSession(id),
+      email: emailOfTestAccount('one-user', testDomain),
+      password: TEST_ACCOUNT_PASSWORD,
+    },
+  }
   getCurrentUserIdStub.mockResolvedValue(id)
 
   const anotherUserId = await accountFor('another-user')
@@ -312,10 +171,11 @@ describe('the check that a route hides a record belonging to somebody else', () 
       {
         path: 'a route under test',
         method: 'GET',
-        requestAgainst: () => new NextRequest('https://notebooklm.example/a-route-under-test'),
+        addresses: 'a record its caller owns',
+        requestBy: () => new NextRequest('https://notebooklm.example/a-route-under-test'),
       },
       anotherUsersRecords,
-      signedIn.session,
+      signedIn.caller,
     )
 
   it('complains about a route that hands the record over', async () => {
@@ -389,10 +249,10 @@ describe('a user reaching for a record belonging to somebody else', () => {
     const complaints = await Promise.all(
       OWNED_ROUTES.map(async (route) =>
         complaintsAboutReachingAnotherUsersRecord(
-          await importRouteHandlers(route.path),
+          await importModuleOnDisk(route.path),
           route,
           anotherUsersRecords,
-          signedIn.session,
+          signedIn.caller,
         ),
       ),
     )
@@ -404,7 +264,7 @@ describe('a user reaching for a record belonging to somebody else', () => {
 describe('a route that addresses no record at all', () => {
   it('answers the user who called it with nothing belonging to anybody else', async () => {
     for (const route of COLLECTION_ROUTES) {
-      const handlers = await importRouteHandlers(route.path)
+      const handlers = await importModuleOnDisk(route.path)
       const handle = handlers[route.method]
       const where = `${route.method} ${route.path}`
 
@@ -412,7 +272,7 @@ describe('a route that addresses no record at all', () => {
         throw new Error(`${where} is registered but the route exports no such method`)
       }
 
-      const response = await handle(route.requestAs(signedIn.session), {
+      const response = await handle(route.requestBy(signedIn.caller, anotherUsersRecords), {
         params: Promise.resolve({}),
       })
       const body = await response.text()

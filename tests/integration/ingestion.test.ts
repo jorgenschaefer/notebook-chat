@@ -120,12 +120,20 @@ async function addPastedText(toNotebook = notebookId, title = 'Aqueduct maintena
 const deliver = (delivered = 1, source = sourceId) =>
   ingestSource({ ownerId: owner, sourceId: source }, { deliveryCount: delivered })
 
+/**
+ * Both ends of the deliveries a failure is thrown back on: the first, where a source has only
+ * just started, and the last-but-one, which is the boundary a consumer that gave up one delivery
+ * early would cross.
+ */
+const deliveriesWithMoreToCome = [1, DELIVERIES_BEFORE_INGESTION_IS_ABANDONED - 1]
+
 const theSource = () => getSourceToIngestOwnedBy(owner, sourceId)
 
 beforeEach(async () => {
   stores.clear()
   storesEverCreated = []
   indexingEndsWith = 'STATE_ACTIVE'
+  vi.mocked(readStoredPdf).mockReset()
   vi.mocked(createFileSearchStore).mockReset()
   vi.mocked(deleteFileSearchStore).mockReset()
   vi.mocked(uploadDocumentToFileSearchStore).mockReset()
@@ -284,6 +292,17 @@ describe('an uploaded PDF the queue delivers', () => {
     expect((await getNotebookOwnedBy(owner, notebookId))?.fileSearchStoreName).toBeNull()
   })
 
+  it.each(deliveriesWithMoreToCome)(
+    'is still indexing when the file cannot be read on delivery %i, which is not the last one',
+    async (delivered) => {
+      vi.mocked(readStoredPdf).mockRejectedValue(new Error('the store said no'))
+
+      await deliverThePdf(delivered).catch(() => undefined)
+
+      expect(await thePdfSource()).toMatchObject({ status: 'INDEXING' })
+    },
+  )
+
   it('is failed once the deliveries are spent, naming the step it could not get past', async () => {
     vi.mocked(readStoredPdf).mockResolvedValue(null)
 
@@ -414,7 +433,7 @@ describe('an ingestion message delivered a second time', () => {
   })
 })
 
-describe('a delivery that fails with attempts still to come', () => {
+describe('a delivery whose upload fails with attempts still to come', () => {
   beforeEach(() => {
     vi.mocked(uploadDocumentToFileSearchStore).mockRejectedValue(new Error('the store said no'))
   })
@@ -429,7 +448,22 @@ describe('a delivery that fails with attempts still to come', () => {
     expect(await theSource()).toMatchObject({ status: 'INDEXING', errorMessage: null })
   })
 
-  it.each([1, DELIVERIES_BEFORE_INGESTION_IS_ABANDONED - 1])(
+  it.each(deliveriesWithMoreToCome)(
+    'is still indexing on delivery %i, which is not the last one',
+    async (delivered) => {
+      await deliver(delivered).catch(() => undefined)
+
+      expect(await theSource()).toMatchObject({ status: 'INDEXING' })
+    },
+  )
+})
+
+describe('a delivery that cannot make the notebook’s store, with attempts still to come', () => {
+  beforeEach(() => {
+    vi.mocked(createFileSearchStore).mockRejectedValue(new Error('the store said no'))
+  })
+
+  it.each(deliveriesWithMoreToCome)(
     'is still indexing on delivery %i, which is not the last one',
     async (delivered) => {
       await deliver(delivered).catch(() => undefined)
@@ -583,8 +617,12 @@ describe('a notebook that goes away while its first store is being made', () => 
   })
 })
 
-describe('a source of a kind this consumer cannot read yet', () => {
+describe('a source whose file is not in the store it was meant to be read from', () => {
   it('is a failed step rather than an empty document quietly indexed under its name', async () => {
+    // Nothing where the pathname points, which the store answers with a null rather than a
+    // refusal - the one way a read can come back without the bytes and without failing.
+    vi.mocked(readStoredPdf).mockResolvedValue(null)
+
     const creation = await createSourceInNotebookOwnedBy(owner, notebookId, {
       title: 'A scanned plan',
       kind: 'PDF',

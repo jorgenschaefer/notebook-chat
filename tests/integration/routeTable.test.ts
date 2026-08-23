@@ -1,13 +1,12 @@
-import { readFileSync } from 'node:fs'
-import { dirname, relative, resolve } from 'node:path'
 import { NextRequest } from 'next/server'
 import { describe, expect, it } from 'vitest'
-import { filesUnder, isGenerated, isTest } from './projectFiles'
+import { importModuleOnDisk } from './projectFiles'
 import {
   allRouteHandlers,
-  HTTP_METHODS,
-  importRouteHandlers,
+  methodsAnsweredBy,
   queueConsumers,
+  type RouteHandler,
+  type RouteHandlers,
 } from './routeHandlers'
 
 /**
@@ -28,13 +27,6 @@ const routesThatMustRefuseAStranger = allRouteHandlers.filter(
     !ROUTES_THAT_ANSWER_WITHOUT_A_SESSION.includes(route) && !queueConsumers.includes(route),
 )
 
-type RouteHandlers = Record<string, unknown>
-
-type RouteHandler = (
-  request: NextRequest,
-  context: { params: Promise<Record<string, string>> },
-) => Promise<Response>
-
 /**
  * What is wrong with how a route answered a request carrying no session, one complaint per
  * method that answered badly - empty when every method refused as it should.
@@ -48,7 +40,7 @@ async function complaintsAboutAnsweringAStranger(
 ): Promise<string[]> {
   const complaints: string[] = []
 
-  for (const method of HTTP_METHODS.filter((name) => typeof handlers[name] === 'function')) {
+  for (const method of methodsAnsweredBy(handlers)) {
     const handle = handlers[method] as RouteHandler
     // Handed the dynamic segments the framework would supply, empty because none of them are
     // known to a stranger: a route that reads them before refusing has already read too far.
@@ -113,7 +105,7 @@ describe('the route table', () => {
   it('refuses a request carrying no session on every route that is not exempt', async () => {
     const complaints = await Promise.all(
       routesThatMustRefuseAStranger.map(async (route) =>
-        complaintsAboutAnsweringAStranger(await importRouteHandlers(route), route),
+        complaintsAboutAnsweringAStranger(await importModuleOnDisk(route), route),
       ),
     )
 

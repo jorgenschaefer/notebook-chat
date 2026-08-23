@@ -101,6 +101,25 @@ describe('the two turns of one exchange', () => {
     expect(asked.createdAt).toEqual(answer.createdAt)
   })
 
+  it('are one write, so a failure partway through leaves the conversation empty', async () => {
+    // A NUL byte is the one character a Postgres text column cannot hold, and an answer goes to
+    // the database unchecked where a question is checked long before it gets this far - so the
+    // second of the two writes fails with the question already written. It is where the failure
+    // lands that stands in for the transaction, not the NUL itself: refuse a NUL in an answer
+    // before it is written, or write the answer first, and the call fails having written nothing
+    // down, so an empty conversation afterwards means nothing and this test exercises nothing.
+    // Either change owes it another failure that strands a question. Matching the database's own
+    // complaint is what makes the first of the two go red here rather than quietly green.
+    await expect(
+      askAndAnswer(owner, notebookId, 'Who built them?', 'Roman engineers.\u0000'),
+    ).rejects.toThrow(/0x00/)
+
+    // Not a question left sitting on its own: the conversation is append-only and the only
+    // removal there is takes it whole, so a stranded question could never be taken back out -
+    // and every later question is handed the whole conversation, model included.
+    expect(await getConversationInNotebookOwnedBy(owner, notebookId)).toEqual([])
+  })
+
   it('read back in the order they were said, though they share that moment', async () => {
     // Written the wrong way round on purpose: with nothing but the moment to go on, the order
     // they come back in is the order the database happens to hold them in.

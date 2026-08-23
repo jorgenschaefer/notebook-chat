@@ -1,8 +1,16 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
-import { extname, join, relative } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { NextRequest } from 'next/server'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { filesUnder, importModuleOnDisk } from './projectFiles'
+import {
+  allRouteHandlers,
+  everythingSearchableIn,
+  methodsAnsweredBy,
+  methodsAnsweredOnDisk,
+  type RouteHandler,
+  type RouteHandlers,
+} from './routeHandlers'
 
 /**
  * The credentials an operator enters, every one of which the deployment can hand back, so the
@@ -40,7 +48,16 @@ const CREDENTIAL_ENVIRONMENT_VARIABLES = [
   'VERCEL_OIDC_TOKEN',
   'SEED_USER_A_EMAIL',
   'SEED_USER_B_EMAIL',
-].filter((variable) => !NAMED_BY_THE_BLOB_SDK.includes(variable))
+]
+
+/**
+ * The same list, less the two names above, which is as much of it as the build output can be
+ * searched for by name. Everything else this file checks searches the whole of it: a response and
+ * a module of this application's own carry a Blob token for no reason a dependency can excuse.
+ */
+const NAMES_THE_BUNDLE_CAN_BE_SEARCHED_FOR = CREDENTIAL_ENVIRONMENT_VARIABLES.filter(
+  (variable) => !NAMED_BY_THE_BLOB_SDK.includes(variable),
+)
 
 /** What a Blob read-write token is, whatever store it was issued for. */
 const A_BLOB_READ_WRITE_TOKEN = /vercel_blob_rw_[A-Za-z0-9_-]{8,}/
@@ -83,23 +100,12 @@ const BROWSER_FACING_OUTPUT = [
   { root: '.next/server/app', extensions: ['.html', '.rsc'] },
 ]
 
-const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css']
-
 /**
  * Outside the pipeline a plain `next build` produces every root but the deployment output, and
  * running this file against that build is still worth doing. Inside it, that excuse does not hold:
  * the deployment output is the artefact that ships and the only place the real values exist.
  */
 const runningInPipeline = process.env.CI === 'true'
-
-function filesUnder(root: string, extensions?: string[]): string[] {
-  if (!existsSync(root)) return []
-
-  return readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((file) => !extensions || extensions.includes(extname(file)))
-}
 
 /** A short value would match everywhere and prove nothing; a real credential is never short. */
 const SHORTEST_CHECKABLE_CREDENTIAL = 12
@@ -112,14 +118,13 @@ function checkableCredentials(): { variable: string; value: string }[] {
   })).filter(({ value }) => value.length >= SHORTEST_CHECKABLE_CREDENTIAL)
 }
 
-/** The repository's own files, which is what `.gitignore` already describes. */
-function repositorySourceFiles(): string[] {
-  return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
-    encoding: 'utf8',
-  })
-    .split('\n')
-    .filter((file) => SOURCE_EXTENSIONS.includes(extname(file)))
-}
+/**
+ * What a build produced under a root, and nothing at all where it produced no root. Only the
+ * output is read this forgivingly: a local `next build` writes some of these roots and not
+ * others, and which ones shipped is asserted below rather than assumed here.
+ */
+const outputUnder = (root: string, extensions?: string[]) =>
+  existsSync(root) ? filesUnder(root, extensions) : []
 
 function filesContaining(files: string[], needle: string): string[] {
   // latin1 decodes any byte sequence, so nothing is skipped for being unreadable as text.
@@ -129,7 +134,7 @@ function filesContaining(files: string[], needle: string): string[] {
 describe('the production build output', () => {
   const scanned = BROWSER_FACING_OUTPUT.map(({ root, extensions }) => ({
     root,
-    files: filesUnder(root, extensions),
+    files: outputUnder(root, extensions),
   }))
   const files = scanned.flatMap(({ files }) => files)
 
@@ -141,12 +146,12 @@ describe('the production build output', () => {
     expect(scanned.filter(({ files }) => files.length === 0).map(({ root }) => root)).toEqual([])
   })
 
-  it.each(CREDENTIAL_ENVIRONMENT_VARIABLES)('does not name %s', (variable) => {
+  it.each(NAMES_THE_BUNDLE_CAN_BE_SEARCHED_FOR)('does not name %s', (variable) => {
     expect(filesContaining(files, variable)).toEqual([])
   })
 
   it('still names something, so filtering the list above has not emptied it', () => {
-    expect(CREDENTIAL_ENVIRONMENT_VARIABLES.length).toBeGreaterThan(0)
+    expect(NAMES_THE_BUNDLE_CAN_BE_SEARCHED_FOR.length).toBeGreaterThan(0)
   })
 
   // The names the list above no longer carries, checked by what they stand for instead.
@@ -195,3 +200,141 @@ describe('the production build output', () => {
     })
   })
 })
+
+/**
+ * A value nothing but a leak could produce, planted where a credential's own value would be, so
+ * what a route hands back can be searched for it without any real credential being needed - or
+ * being at risk of appearing in a failure message.
+ */
+const plantedInPlaceOf = (variable: string) => `planted-value-of-${variable}`
+
+/**
+ * What every method of a route answered, and which credentials that answer carried - empty where
+ * it carried none. What was driven is reported alongside what was found, because a drive that
+ * reached nothing would otherwise report exactly what a clean one does.
+ */
+async function whatEachMethodAnswered(
+  handlers: RouteHandlers,
+  route: string,
+): Promise<{ driven: string; carried: string[] }[]> {
+  const answers = []
+
+  for (const method of methodsAnsweredBy(handlers)) {
+    const handle = handlers[method] as RouteHandler
+    // The dynamic segments the framework would supply, empty because a stranger knows none of
+    // them: what is being read is the answer, and a refusal is as much an answer as a result.
+    const answered = await handle(
+      new NextRequest(`https://notebooklm.example/${route}`, { method }),
+      { params: Promise.resolve({}) },
+    )
+    const readable = await everythingSearchableIn(answered)
+
+    answers.push({
+      driven: `${method} ${route}`,
+      carried: CREDENTIAL_ENVIRONMENT_VARIABLES.filter((variable) =>
+        readable.includes(plantedInPlaceOf(variable)),
+      ),
+    })
+  }
+
+  return answers
+}
+
+describe('the check that a route answers with no credential', () => {
+  it('catches a route that hands one back in a body, and one that hands it back in a header', async () => {
+    const routeThatAnswersWithOne: RouteHandlers = {
+      GET: async () => Response.json({ apiKey: plantedInPlaceOf('GEMINI_API_KEY') }),
+      POST: async () =>
+        new Response(null, { headers: { 'x-debug': plantedInPlaceOf('DATABASE_URL') } }),
+    }
+
+    await expect(
+      whatEachMethodAnswered(routeThatAnswersWithOne, 'a route that answers with one'),
+    ).resolves.toEqual([
+      { driven: 'GET a route that answers with one', carried: ['GEMINI_API_KEY'] },
+      { driven: 'POST a route that answers with one', carried: ['DATABASE_URL'] },
+    ])
+  })
+
+  it('is satisfied by a route that hands back neither', async () => {
+    const routeThatAnswersWithNone: RouteHandlers = {
+      GET: async () => Response.json({ message: 'Sign in first.' }, { status: 401 }),
+    }
+
+    await expect(
+      whatEachMethodAnswered(routeThatAnswersWithNone, 'a route that answers with none'),
+    ).resolves.toEqual([{ driven: 'GET a route that answers with none', carried: [] }])
+  })
+})
+
+/**
+ * What every route on disk answers a caller carrying no session, read for a credential planted in
+ * place of each real one.
+ *
+ * A stranger is as far as a drive gets: what these answers are is a refusal, and a leak past a
+ * sign-in, a rate limit or an owner check is answered to nobody a test can be here. That half is
+ * what the search below covers, which needs no path to be taken to read what a module can reach.
+ */
+describe('what a route answers', () => {
+  let drive: Awaited<ReturnType<typeof driveEveryRoute>>
+
+  // One drive, read three ways: the answers, what was planted before them, and what was driven.
+  beforeAll(async () => {
+    drive = await driveEveryRoute()
+  })
+
+  afterAll(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('carries no credential, on every route and every method there is', () => {
+    const { answers } = drive
+
+    const carried = answers.flatMap(({ driven, carried }) =>
+      carried.map((variable) => `${driven} answered with ${variable}`),
+    )
+
+    expect(carried).toEqual([])
+  })
+
+  it('was driven with a credential planted in place of every real one', () => {
+    const { planted } = drive
+
+    expect(planted).toEqual(CREDENTIAL_ENVIRONMENT_VARIABLES.map(plantedInPlaceOf))
+  })
+
+  it('was driven on every method of every route on disk, the queue consumer included', () => {
+    const { answers, methods } = drive
+    const driven = answers.map(({ driven }) => driven)
+
+    expect(driven.toSorted()).toEqual(
+      methods.map(({ method, route }) => `${method} ${route}`).toSorted(),
+    )
+    expect([...new Set(driven.map((one) => one.split(' ')[1]))].toSorted()).toEqual(
+      allRouteHandlers.toSorted(),
+    )
+  })
+})
+
+/** Every route on disk, driven method by method with a credential planted in the environment. */
+async function driveEveryRoute() {
+  // Every handler is imported before anything is planted, because an import is cached and a
+  // second one would not re-read the environment anyway. What that leaves uncovered is a module
+  // that reads a credential as it loads and hands back what it read: it would hand back the real
+  // value, which no plant matches, and the search below is what covers that instead.
+  const methods = await methodsAnsweredOnDisk()
+
+  for (const variable of CREDENTIAL_ENVIRONMENT_VARIABLES) {
+    vi.stubEnv(variable, plantedInPlaceOf(variable))
+  }
+
+  const planted = CREDENTIAL_ENVIRONMENT_VARIABLES.map((variable) => process.env[variable])
+
+  const answers = await Promise.all(
+    [...new Set(methods.map(({ route }) => route))].map(async (route) =>
+      whatEachMethodAnswered(await importModuleOnDisk(route), route),
+    ),
+  )
+
+  return { methods, planted, answers: answers.flat() }
+}

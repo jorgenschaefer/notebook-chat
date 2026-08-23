@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { NextRequest } from 'next/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { POST as createNotebookRoute } from '@/app/api/notebooks/route'
+import { issueSession } from '@/lib/auth/session'
+import { createFileSearchStore } from '@/lib/gemini/fileSearchStore'
 import {
   createNotebookOwnedBy,
   getNotebookOwnedBy,
@@ -6,6 +10,13 @@ import {
   type Notebook,
 } from '@/lib/notebooks/notebookStore'
 import { createTestAccount, removeTestAccounts } from './testAccounts'
+
+// Stubbed although nothing on this path calls it: what is under test is whether the call is
+// made at all, and an unmocked client throws, which would fail these tests for a reason that
+// has nothing to do with the question.
+vi.mock('@/lib/gemini/fileSearchStore', () => ({ createFileSearchStore: vi.fn() }))
+
+const createFileSearchStoreStub = vi.mocked(createFileSearchStore)
 
 /** A domain of this file's own: the integration suite runs its files against one database. */
 const testDomain = '@notebooks-test.invalid'
@@ -17,6 +28,11 @@ const accountFor = (name: string) => createTestAccount(name, testDomain)
 const removeTestData = () => removeTestAccounts(testDomain)
 
 beforeEach(async () => {
+  createFileSearchStoreStub.mockReset()
+  // The real one answers with a name, and a stub answering with nothing is a stub whose answer
+  // a write would silently drop - leaving the column null and this file green against the very
+  // path it is here to catch.
+  createFileSearchStoreStub.mockResolvedValue('fileSearchStores/a-store-this-path-never-makes')
   await removeTestData()
   owner = await accountFor('owner')
   anotherUser = await accountFor('another-user')
@@ -92,5 +108,33 @@ describe("a notebook belonging to somebody else", () => {
 
   it('is not found by its id either, which is the whole of what holding the id buys', async () => {
     expect(await getNotebookOwnedBy(owner, theirs.id)).toBeNull()
+  })
+})
+
+describe('a notebook created through the route a browser posts to', () => {
+  it('reaches Gemini for no store on the way in, only a source it has yet to hold needing one', async () => {
+    const session = await issueSession(owner)
+
+    const response = await createNotebookRoute(
+      new NextRequest('https://notebooklm.example/api/notebooks', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `session=${encodeURIComponent(session)}`,
+        },
+        body: JSON.stringify({ title: 'Roman aqueducts' }),
+      }),
+    )
+
+    expect(response.status).toBe(201)
+
+    const { notebookId } = (await response.json()) as { notebookId: string }
+
+    // The two halves of one thing: an empty notebook names no store, and none was created for
+    // it to name. Reading the column alone would pass just as well against a store made and
+    // thrown away, which is the external call this path is meant not to have; asserting the
+    // call alone would pass against a name written by whoever else is on the way in.
+    expect((await getNotebookOwnedBy(owner, notebookId))?.fileSearchStoreName).toBeNull()
+    expect(createFileSearchStoreStub).not.toHaveBeenCalled()
   })
 })
