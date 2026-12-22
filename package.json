@@ -67,5 +67,6 @@
     "@vercel/queue": {
       "minimatch": "^11.0.21"
     }
-  }
+  },
+  "license": "MIT"
 }
