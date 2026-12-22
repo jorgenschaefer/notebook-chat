@@ -6,7 +6,7 @@ Status: Accepted
 ## Context
 
 A notebook is the tenant boundary. A question asked in one notebook must be answered only from
-that notebook's sources, and C-2 of the original design states it as a hard property: a chat
+that notebook's sources, and this has to hold without exception: a chat
 request passes exactly one store, the one belonging to the notebook named in the request.
 
 Retrieval happens inside Gemini. The application never holds a retrieved passage before the answer

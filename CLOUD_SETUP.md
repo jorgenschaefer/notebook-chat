@@ -1,9 +1,7 @@
 # Cloud setup
 
 Everything this project needs from a cloud provider, in the order it has to be done, with the
-value each step produces and where that value is entered. Nothing here is optional: the pipeline
-deploys and migrates from the first commit onwards, so all of it has to be in place before there
-is any feature code to run.
+value each step produces and where that value is entered. The deploy workflow needs all of it.
 
 Read `ARCHITECTURE.md` for why the architecture wants these services. This document is only
 concerned with getting the accounts, the keys, and the wiring in place.
@@ -20,7 +18,6 @@ concerned with getting the accounts, the keys, and the wiring in place.
 There is no email provider, no Redis, and no separate queue service — password reset is out of
 scope, rate limits are Postgres counter rows, and Queues is part of Vercel.
 
-
 ## Order, and why it matters
 
 1. **GitHub first** — Vercel deploys from the repository, so it has to exist before the project.
@@ -31,7 +28,7 @@ scope, rate limits are Postgres counter rows, and Queues is part of Vercel.
 
 The one thing you cannot reorder: **the Blob store's access mode is fixed at creation and cannot
 be changed afterwards.** Create it private. A public store would put every uploaded PDF outside
-the tenancy boundary C-1 claims, and the only fix is a new store.
+the boundary between the two accounts, and the only fix is a new store.
 
 ---
 
@@ -40,8 +37,8 @@ the tenancy boundary C-1 claims, and the only fix is a new store.
 1. Create the repository and push this code to `main`.
 2. Nothing else yet. Actions secrets come in step 5, once there is a project to deploy to.
 
-Keep the repository private until you are ready to submit. The seeded account passwords are
-never committed (see step 6), but the deployed URL is public from the first deploy.
+The seeded account passwords are never committed (see step 6), but the deployed URL is public from
+the first deploy.
 
 ## 2. Neon — Postgres
 
@@ -70,7 +67,7 @@ this project, so nothing outside your Vercel project ever reaches Neon.
    - File Search storage rises from 1 GB to 10 GB. Twenty 20 MB PDFs in one notebook is 400 MB,
      so the free 1 GB is roughly two full notebooks across all users.
    - On the free tier, Google may use API data to improve its products. On a paid tier it does
-     not. You are uploading documents on a reviewer's behalf.
+     not. You may be uploading other people's documents.
 4. Decide the chat model and set it as `GEMINI_CHAT_MODEL` — `gemini-3.6-flash` at the time of
    writing. It is configurable rather than hard-coded because model ids go stale: `gemini-2.5-flash`
    already returns `404` for new API projects.
@@ -119,7 +116,7 @@ per notebook, and the API key is the only credential involved.
 
    **Never prefix any of these with `NEXT_PUBLIC_`.** That prefix inlines the value into the
    client bundle, and a test in the suite greps the built bundle to make sure none of them is
-   there (C-4).
+   there.
 
    There is deliberately no `SESSION_SECRET`. The session token is 256 bits of random stored as a
    SHA-256 hash, so nothing is signed and there is no key to manage.
@@ -143,7 +140,7 @@ per notebook, and the API key is the only credential involved.
 
    For the two database URLs take the **commented production** line from `.env`, not the live
    development one. Check the lengths before and after: an empty paste leaves a key with no value,
-   and a seed password under the twelve characters US-1.3 requires means the seed creates nothing —
+   and a seed password under twelve characters means the seed creates nothing —
    both bite much later than they are made.
 
    **Credentials go in as `sensitive`, which is write-only.** The value is injected at build and
@@ -173,7 +170,7 @@ per notebook, and the API key is the only credential involved.
    Connected projects authenticate through OIDC by default, so most Blob calls need no token at
    all. The long-lived read-write token is still required for one thing this application does:
    minting the scoped client-upload token in `handleUpload`, which is how a 20 MB PDF gets from
-   the browser to Blob without passing through a function (C-8, and the 4.5 MB request body cap
+   the browser to Blob without passing through a function (because of the 4.5 MB request body cap
    that makes a proxied upload impossible).
 
 ### 4c. Queues
@@ -207,7 +204,7 @@ Three consequences worth knowing before you rely on it:
   than handing work to code that may expect a different message shape.
 
 Confirm a publish-and-receive round-trip on the deployed application before building anything on
-top of it. US-0.2 makes this an acceptance criterion precisely because everything about sources
+top of it, because everything about sources
 depends on it and there is no synchronous fallback.
 
 ## 5. GitHub Actions
@@ -222,9 +219,11 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 - `DIRECT_DATABASE_URL` — the pipeline migrates production with it, and cannot read Vercel's copy
   because that one is stored write-only. Take the commented production line from `.env`
 
-CI runs the suite against a `postgres:18` service container standing beside the runner, migrated
+Start the workflow by hand: **Actions → Deploy → Run workflow**. A push does not start it.
+
+It runs the suite against a `postgres:18` service container standing beside the runner, migrated
 by the job before the tests start. The order is fixed: **build, then test, then deploy, then
-migrate production.** The build comes first because C-4's test greps the production bundle, so the
+migrate production.** The build comes first because a test searches the production bundle, so the
 artefact has to exist before the suite runs; the deploy ships that same output only if the suite
 is green, which is the whole reason automatic deploys are off.
 
@@ -282,9 +281,6 @@ matched as stored, and a mistyped one is refused in the same words a wrong passw
 touches production — so a seed run that reported success against a database the deployment does
 not read would look exactly like a seed run that worked.
 
-**The credentials are not committed to this repository.** They are supplied separately,
-alongside the repository link and the deployed URL.
-
 ## Local development
 
 ```bash
@@ -304,8 +300,8 @@ credential changes, followed by re-adding it to Vercel and, for `DIRECT_DATABASE
 of `.env`, so a `DATABASE_URL=[SENSITIVE]` there shadows the real one and the app fails on a
 connection string that is not one. Keep the OIDC tokens, drop the rest.
 
-**Point the local database at a development branch.** `next dev` must not write to the database a
-reviewer is looking at, and a stray `prisma migrate` must not reshape it. Create a branch in the
+**Point the local database at a development branch.** `next dev` must not write to the production
+database, and a stray `prisma migrate` must not reshape it. Create a branch in the
 Neon console (or with the API) and put its pooled string in `DATABASE_URL`
 and its unpooled string in `DIRECT_DATABASE_URL`. Keeping the production pair commented out in
 `.env` makes them easy to find and impossible to load by accident. After any `vercel env pull`,
@@ -326,7 +322,7 @@ and a `DATABASE_URL` of its own.
 
 ```bash
 vercel build --prod    # or `next build`, which covers all but the
-                       # deployment-output check CI insists on
+                       # deployment-output check the workflow insists on
 
 docker run -d --name notebook-chat-test -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=notebook_chat_test -p 5432:5432 postgres:18
@@ -369,12 +365,12 @@ migrated and false of production until the pipeline's last step has run.
 - [ ] Every credential reads `sensitive` in Vercel; `GEMINI_CHAT_MODEL` does not, because it is configuration
 - [ ] `DIRECT_DATABASE_URL` is a GitHub Actions secret as well as a Vercel one — the pipeline cannot read Vercel's write-only copy
 - [ ] `vercel.json` carries `git.deploymentEnabled = false`; the Actions workflow is what deploys
-- [ ] A push to `main` deploys only after a green suite, and a failing test blocks it
+- [ ] The deploy workflow, started by hand under **Actions**, deploys only after a green suite
 - [ ] The deployed URL loads
 - [ ] Both seeded accounts can sign in
 - [ ] A message published on the deployed app reaches the consumer (see 4c)
 - [ ] The Blob store reads **private** in the dashboard
-- [ ] Fetching a stored blob's URL unauthenticated is refused (C-14)
+- [ ] Fetching a stored blob's URL unauthenticated is refused
 - [ ] The Gemini project shows a linked billing account, i.e. Tier 1
 - [ ] `git grep NEXT_PUBLIC_` finds nothing holding a secret
 
