@@ -1,8 +1,7 @@
 name: Deploy
 
-on:
-  push:
-    branches: [main]
+# Started by hand: it needs a Vercel project and secrets that a fork or a fresh clone does not have.
+on: workflow_dispatch
 
 # Two runs at once would deploy and migrate the same production database against each other.
 concurrency:
@@ -80,6 +79,7 @@ jobs:
       - name: Typecheck, lint and run the suite
         run: npm run check
         env:
+          DEPLOY_PIPELINE: 'true'
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/notebook_chat_test
           DIRECT_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/notebook_chat_test
 

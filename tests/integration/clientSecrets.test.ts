@@ -105,7 +105,7 @@ const BROWSER_FACING_OUTPUT = [
  * running this file against that build is still worth doing. Inside it, that excuse does not hold:
  * the deployment output is the artefact that ships and the only place the real values exist.
  */
-const runningInPipeline = process.env.CI === 'true'
+const runningInPipeline = process.env.DEPLOY_PIPELINE === 'true'
 
 /** A short value would match everywhere and prove nothing; a real credential is never short. */
 const SHORTEST_CHECKABLE_CREDENTIAL = 12

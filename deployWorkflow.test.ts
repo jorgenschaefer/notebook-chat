@@ -19,14 +19,8 @@ interface WorkflowJob {
   'continue-on-error'?: unknown
 }
 
-interface PushTrigger {
-  branches?: string[]
-  paths?: string[]
-  'paths-ignore'?: string[]
-}
-
 interface DeployWorkflow {
-  on?: { push?: PushTrigger }
+  on?: unknown
   jobs?: Record<string, WorkflowJob>
 }
 
@@ -49,20 +43,6 @@ function readDeployWorkflow(): { workflow: DeployWorkflow; unreadable: string | 
 }
 
 const { workflow, unreadable } = readDeployWorkflow()
-
-// What makes any of the steps below run. A workflow that names main here deploys what landed on
-// main; one triggered any other way deploys when somebody asks it to, and every assertion over
-// the order of its steps goes on holding while nothing reaches them.
-const pushTrigger = workflow.on?.push ?? {}
-
-const pushedBranches = pushTrigger.branches ?? []
-
-// A path filter is that same silence one level in: the trigger goes on naming main while a push
-// that touches nothing the filter lists runs no suite, deploys nothing, and reports no failure.
-const pathFiltersIn = (push: PushTrigger) =>
-  (['paths', 'paths-ignore'] as const).filter((filter) => push[filter] !== undefined)
-
-const pathFilters = pathFiltersIn(pushTrigger)
 
 const runsTheSuite = (step: WorkflowStep) => step.run?.includes('npm run check') ?? false
 
@@ -241,9 +221,8 @@ describe('the deploy workflow', () => {
     ).toEqual([])
   })
 
-  it('runs on every push to main, without which the gate below is never reached at all', () => {
-    expect(pushedBranches).toContain('main')
-    expect(pathFilters).toEqual([])
+  it('starts only by hand, since a push from a clone without the secrets could never deploy', () => {
+    expect(workflow.on).toBe('workflow_dispatch')
   })
 
   it('runs the suite before the deploy and before the production migration, so a red commit reaches neither', () => {
@@ -493,19 +472,6 @@ describe('the reading of a test run inside the command a step names', () => {
 
   it('reads nothing out of a command that runs no tests at all', () => {
     expect(vitestInvocationIn('tsc --noEmit && eslint .')).toBe('')
-  })
-})
-
-describe('the reading of a filter on what a push runs', () => {
-  it('reads one under either of the names a trigger takes it by', () => {
-    expect(pathFiltersIn({ branches: ['main'], paths: ['docs/**'] })).toEqual(['paths'])
-    expect(pathFiltersIn({ branches: ['main'], 'paths-ignore': ['docs/**'] })).toEqual([
-      'paths-ignore',
-    ])
-  })
-
-  it('reads none on a trigger that names only the branch', () => {
-    expect(pathFiltersIn({ branches: ['main'] })).toEqual([])
   })
 })
 
