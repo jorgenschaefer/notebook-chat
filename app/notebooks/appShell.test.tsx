@@ -10,7 +10,7 @@ const aNotebook = { id: 'aqueducts', title: 'Roman aqueducts' }
 
 describe('the application shell', () => {
   it('carries the product name, so every page says what it is part of', () => {
-    expect(renderToStaticMarkup(<AppShell>a page</AppShell>)).toContain('NotebookLM MVP')
+    expect(renderToStaticMarkup(<AppShell>a page</AppShell>)).toContain('Notebook Chat')
   })
 
   it('makes the product name the way back to the list, which is the only way back there is', () => {
@@ -18,7 +18,7 @@ describe('the application shell', () => {
       <AppShell notebook={aNotebook}>a page</AppShell>,
     )
 
-    expect(screen.getByRole('link', { name: 'NotebookLM MVP' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Notebook Chat' }).getAttribute('href')).toBe(
       '/notebooks',
     )
   })
