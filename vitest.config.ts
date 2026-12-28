@@ -5,6 +5,9 @@ const excludedFromEveryLayer = ['**/node_modules/**', '.next/**', '.vercel/**']
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
+    // Off because a module may make the call a test asks about while it is imported, which is
+    // before the first test runs and so would be cleared away.
+    clearMocks: false,
     projects: [
       {
         extends: true,
