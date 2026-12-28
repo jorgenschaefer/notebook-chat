@@ -16,7 +16,7 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
-    "@google/genai": "^2.18.0",
+    "@google/genai": "^3.12.0",
     "@node-rs/argon2": "^2.1.0",
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.9.1",
@@ -53,7 +53,7 @@
     "@prisma/engines@7.10.1": true,
     "prisma@7.10.1": true,
     "esbuild": false,
-    "@google/genai@2.32.0": false,
+    "@google/genai@3.12.0": false,
     "protobufjs@7.6.6": false
   },
   "engines": {

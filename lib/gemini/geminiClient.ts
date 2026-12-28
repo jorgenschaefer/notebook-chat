@@ -5,6 +5,10 @@ import { GoogleGenAI } from '@google/genai'
 // neither of which has an API key nor any business needing one.
 let client: GoogleGenAI | undefined
 
+// Said out loud because the SDK's own default is `v1`, which does not serve every model that
+// `GEMINI_CHAT_MODEL` may name.
+const API_VERSION = 'v1beta'
+
 /**
  * The Gemini client, which nothing outside `lib/gemini` builds or holds. The key is read here
  * and read nowhere else, so there is one place it can escape from and one place to look when it
@@ -17,5 +21,5 @@ export function geminiClient(): GoogleGenAI {
     throw new Error('GEMINI_API_KEY is not set; the application cannot reach Gemini.')
   }
 
-  return (client ??= new GoogleGenAI({ apiKey }))
+  return (client ??= new GoogleGenAI({ apiKey, apiVersion: API_VERSION }))
 }
