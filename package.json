@@ -53,7 +53,6 @@
     "@prisma/engines@7.10.1": true,
     "prisma@7.10.1": true,
     "esbuild": false,
-    "@google/genai@3.12.0": false,
     "protobufjs@7.6.6": false
   },
   "engines": {
