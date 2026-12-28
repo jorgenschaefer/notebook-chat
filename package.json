@@ -50,12 +50,11 @@
     "yaml": "^2.9.0"
   },
   "allowScripts": {
-    "@prisma/engines@7.9.1": true,
-    "prisma@7.9.1": true,
-    "unrs-resolver@1.12.2": true,
+    "@prisma/engines@7.10.1": true,
+    "prisma@7.10.1": true,
     "esbuild": false,
-    "@google/genai@2.18.0": false,
-    "protobufjs@7.6.5": false
+    "@google/genai@2.32.0": false,
+    "protobufjs@7.6.6": false
   },
   "engines": {
     "node": "24.x"
